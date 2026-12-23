@@ -5,20 +5,30 @@
 
 #include "Math.hlsli"
 #include "Constants.hlsli"
-#include "Clouds/Core.hlsli"
+#include "Clouds/ShadowMap.hlsli"
 
-// Position must be in atmosphere space.
-float CalculateSunVisibility(float3 position, float3 sunDirection, Texture2D<float3> weatherTexture)
+// Transmittance through the clouds towards the sun. Position must be in atmosphere space. Doesn't consider geometry, that's
+// covered by ray traced shadows. The shadow map is 0 when it's disabled, or if the sun is below the horizon.
+float CalculateSunVisibility(float3 position, float globalWeatherCoverage, uint cloudShadowMap, uint cloudShadowCascadeBuffer, out uint finestCascade)
 {
-    // Sample the weather texture as a crude approximation for sun visibility. The ray marched visibility can't be
-    // reliably used here as it encodes aggregate shadow along the ray, instead of at the end point.
-    float theta = acos(-sunDirection.z);
-    float distance = cloudLayerBottom - position.z;
-    float displacement = distance * tan(theta) * -sign(sunDirection.x);
-    
-    float3 weather = SampleWeather(weatherTexture, position + float3(displacement, 0.f, 0.f));
-    
-    return saturate(1 - min(weather.x, 0.6) * 1.8);
+	finestCascade = cloudShadowMaxCascades;
+	if (cloudShadowMap == 0)
+		return 1.f;
+
+	Texture2DArray<float3> shadowMap = ResourceDescriptorHeap[cloudShadowMap];
+	StructuredBuffer<CloudShadowCascade> cascades = ResourceDescriptorHeap[cloudShadowCascadeBuffer];
+
+	// Fit to the average transmittance of the cloud layer, for positions outside of the shadow map. Coverage is a noise
+	// threshold and not the fraction of the sky covered by clouds, so it can't be used directly.
+	const float averageTransmittance = 1.f - smoothstep(0.35f, 0.85f, globalWeatherCoverage);
+
+	return SampleCloudShadow(shadowMap, cascades, position, averageTransmittance, finestCascade);
+}
+
+float CalculateSunVisibility(float3 position, float globalWeatherCoverage, uint cloudShadowMap, uint cloudShadowCascadeBuffer)
+{
+	uint finestCascade;
+	return CalculateSunVisibility(position, globalWeatherCoverage, cloudShadowMap, cloudShadowCascadeBuffer, finestCascade);
 }
 
 // Position must be in atmosphere space.

@@ -42,11 +42,12 @@ struct BindData
 	uint lightBuffer;
 	uint atmosphereIrradianceBuffer;
 	float globalWeatherCoverage;
-	uint weatherTexture;
+	uint cloudShadowMap;
 	uint sunShadowTexture;
 	ClusterData clusterData;
 	IblData iblData;
 	uint2 outputResolution;
+	uint cloudShadowCascadeBuffer;
 };
 
 ConstantBuffer<BindData> bindData : register(b0);
@@ -114,7 +115,6 @@ float4 PSMain(PixelIn input, bool frontFace : SV_IsFrontFace) : SV_Target
 	ObjectData object = objectBuffer[bindData.batchId + input.instanceId];
 	StructuredBuffer<Camera> cameraBuffer = ResourceDescriptorHeap[bindData.cameraBuffer];
 	Camera camera = cameraBuffer[bindData.cameraIndex];
-	Camera sunCamera = cameraBuffer[2];  // #TODO: Remove this terrible hardcoding.
 	StructuredBuffer<MaterialData> materialBuffer = ResourceDescriptorHeap[bindData.materialBuffer];
 	MaterialData material = materialBuffer[object.materialIndex];
 	
@@ -208,7 +208,6 @@ float4 PSMain(PixelIn input, bool frontFace : SV_IsFrontFace) : SV_Target
 	StructuredBuffer<uint> clusteredLightList = ResourceDescriptorHeap[bindData.clusterData.lightListBuffer];
 	StructuredBuffer<uint2> clusteredLightInfo = ResourceDescriptorHeap[bindData.clusterData.lightInfoBuffer];
 	StructuredBuffer<float3> atmosphereIrradiance = ResourceDescriptorHeap[bindData.atmosphereIrradianceBuffer];
-	Texture2D<float3> weatherTexture = ResourceDescriptorHeap[bindData.weatherTexture];
 	
 	uint3 clusterId = DrawToClusterId(bindData.clusterData.froxelSize, bindData.clusterData.logY, camera, input.positionCS.xy, input.depthVS);
 	uint2 lightInfo = clusteredLightInfo[ClusterId2Index(bindData.clusterData.dimensions, clusterId)];
@@ -224,7 +223,7 @@ float4 PSMain(PixelIn input, bool frontFace : SV_IsFrontFace) : SV_Target
 			// Convert to kilometers. The atmosphere should probably provide a helper function to convert, but oh well.
 			float3 hitPositionAtmoSpace = input.position / 1000.f;
 
-			const float sunVisibility = CalculateSunVisibility(hitPositionAtmoSpace, light.direction, weatherTexture);
+			const float sunVisibility = CalculateSunVisibility(hitPositionAtmoSpace, bindData.globalWeatherCoverage, bindData.cloudShadowMap, bindData.cloudShadowCascadeBuffer);
 			const float skyVisibility = CalculateSkyVisibility(cameraPositionAtmoSpace, bindData.globalWeatherCoverage);
 
 			// Sun contribution is directional, so feed it into the BRDF path.

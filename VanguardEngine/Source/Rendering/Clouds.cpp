@@ -11,7 +11,13 @@
 #include <Rendering/RenderUtils.h>
 #include <Asset/TextureLoader.h>
 #include <Core/Config.h>
+#include <Core/CoreComponents.h>
 #include <Utility/Math.h>
+#include <Utility/AlignedSize.h>
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
 
 void Clouds::GenerateWeather(CommandList& list, uint32_t weatherTexture, const WeatherComponent& weather)
 {
@@ -61,12 +67,156 @@ void Clouds::GenerateNoise(CommandList& list, uint32_t baseShapeTexture, uint32_
 	list.Dispatch(1, 1, 1);
 }
 
+std::optional<CloudShadowResources> Clouds::RenderShadowMap(RenderGraph& graph, const entt::registry& registry, float solarZenithAngle, XMFLOAT2 wind,
+	const RenderResource weatherTag, const RenderResource baseShapeNoiseTag)
+{
+	const XMFLOAT3 sunDirection = { std::sin(solarZenithAngle), 0.f, std::cos(solarZenithAngle) };
+
+	// No sunlight reaches the surface or clouds once the sun is a few degrees below the horizon.
+	constexpr float sunHorizonCutoff = -0.07f;
+	constexpr float cloudLayerBottom = 1.4f;  // Kilometers. Keep in sync with Constants.hlsli.
+
+	if (*CvarGet("cloudShadowMapEnabled", int) == 0 || sunDirection.z < sunHorizonCutoff)
+	{
+		shadowMapValid = false;
+		return std::nullopt;
+	}
+
+	const auto cascadeCount = static_cast<uint32_t>(std::clamp(*CvarGet("cloudShadowMapCascades", int), 1, static_cast<int>(shadowMaxCascades)));
+	const auto resolution = static_cast<uint32_t>(AlignedSize(std::clamp(*CvarGet("cloudShadowMapResolution", int), 64, 8192), 8));
+	const auto extent = std::max(*CvarGet("cloudShadowMapExtent", float), 1.f);
+	const auto cascadeScale = std::max(*CvarGet("cloudShadowMapCascadeScale", float), 1.f);
+
+	auto& resourceManager = device->GetResourceManager();
+
+	if (cascadeCount != shadowCascadeCount || resolution != shadowResolution || extent != shadowExtent || cascadeScale != shadowCascadeScale)
+	{
+		if (resourceManager.Valid(shadowMap))
+		{
+			resourceManager.AddFrameResource(device->GetFrameIndex(), shadowMap);
+		}
+
+		shadowMap = resourceManager.Create(TextureDescription{
+			.bindFlags = BindFlag::ShaderResource | BindFlag::UnorderedAccess,
+			.accessFlags = AccessFlag::GPUWrite,
+			.width = resolution,
+			.height = resolution,
+			.depth = std::max(cascadeCount, 2u),  // Arrays with a single slice are given a non-array SRV.
+			.format = DXGI_FORMAT_R11G11B10_FLOAT,
+			.array = true
+		}, VGText("Clouds shadow map"));
+
+		shadowCascadeCount = cascadeCount;
+		shadowResolution = resolution;
+		shadowExtent = extent;
+		shadowCascadeScale = cascadeScale;
+		shadowCascades = {};
+		shadowMapValid = false;
+	}
+
+	XMFLOAT3 cameraPosition{ 0.f, 0.f, 0.f };
+	registry.view<const TransformComponent, const CameraComponent>().each([&cameraPosition](auto entity, const auto& transform, const auto& camera)
+	{
+		// #TODO: Support more than one camera.
+		cameraPosition = transform.translation;
+	});
+
+	// Meters to kilometers. Clamp the height to below the clouds, otherwise the cascades are centered too far away from
+	// the shadows on the ground.
+	cameraPosition = { cameraPosition.x / 1000.f, cameraPosition.y / 1000.f, std::min(cameraPosition.z / 1000.f, cloudLayerBottom) };
+
+	// The first cascade always updates, and the rest take turns.
+	std::vector<uint32_t> updates;
+	for (uint32_t i = 0; i < cascadeCount; ++i)
+	{
+		if (i == 0 || !shadowMapValid || i == 1 + shadowUpdateCounter % (cascadeCount - 1))
+		{
+			updates.emplace_back(i);
+		}
+	}
+
+	for (const auto i : updates)
+	{
+		auto& cascade = shadowCascades[i];
+		cascade.right = { 0.f, 1.f, 0.f };
+		cascade.up = { sunDirection.z, 0.f, -sunDirection.x };
+		cascade.sunDirection = sunDirection;
+		cascade.size = extent * std::pow(cascadeScale, static_cast<float>(i));
+
+		// Snap to texels so that shadows are stable when the camera moves.
+		const float texelSize = cascade.size / resolution;
+		const float centerX = cameraPosition.y;
+		const float centerY = cameraPosition.x * cascade.up.x + cameraPosition.z * cascade.up.z;
+		cascade.center = { std::floor(centerX / texelSize) * texelSize, std::floor(centerY / texelSize) * texelSize };
+	}
+
+	resourceManager.Write(shadowCascadeBuffer, std::vector<ShadowCascade>{ shadowCascades.begin(), shadowCascades.end() });
+
+	shadowMapValid = true;
+	++shadowUpdateCounter;
+
+	const auto shadowMapTag = graph.Import(shadowMap);
+	const auto cascadeBufferTag = graph.Import(shadowCascadeBuffer);
+
+	auto& shadowPass = graph.AddPass("Clouds Shadow Map Pass", ExecutionQueue::Compute);
+	shadowPass.Read(cascadeBufferTag, ResourceBind::SRV);
+	shadowPass.Read(weatherTag, ResourceBind::SRV);
+	shadowPass.Read(baseShapeNoiseTag, ResourceBind::SRV);
+	shadowPass.Write(shadowMapTag, TextureView{}.UAV("", 0));
+	shadowPass.Bind([this, shadowMapTag, cascadeBufferTag, weatherTag, baseShapeNoiseTag, wind, updates, resolution]
+		(CommandList& list, RenderPassResources& resources)
+	{
+		list.BindPipeline(shadowMapLayout);
+
+		struct {
+			uint32_t outputTexture;
+			uint32_t cascadeBuffer;
+			uint32_t cascadeIndex;
+			uint32_t resolution;
+			uint32_t weatherTexture;
+			uint32_t baseShapeNoiseTexture;
+			uint32_t baseShapeNoiseMip;
+			uint32_t stepCount;
+			XMFLOAT2 wind;
+			float time;
+			float densityMultiplier;
+		} bindData;
+
+		bindData.outputTexture = resources.Get(shadowMapTag);
+		bindData.cascadeBuffer = resources.Get(cascadeBufferTag);
+		bindData.resolution = resolution;
+		bindData.weatherTexture = resources.Get(weatherTag);
+		bindData.baseShapeNoiseTexture = resources.Get(baseShapeNoiseTag);
+		bindData.stepCount = std::clamp(*CvarGet("cloudShadowMapSteps", int), 1, 512);
+		bindData.wind = wind;
+		bindData.time = Renderer::Get().GetAppTime();
+		bindData.densityMultiplier = densityMultiplier;
+
+		// Each cascade is a separate slice, so no barriers are needed in between.
+		for (const auto i : updates)
+		{
+			bindData.cascadeIndex = i;
+			bindData.baseShapeNoiseMip = std::min(i, 2u);  // Higher mips lose too much of the cloud shape.
+
+			list.BindConstants("bindData", bindData);
+			list.Dispatch(resolution / 8, resolution / 8, 1);
+		}
+	});
+
+	return CloudShadowResources{ shadowMapTag, cascadeBufferTag };
+}
+
 Clouds::~Clouds()
 {
 	device->GetResourceManager().Destroy(baseShapeNoise);
 	device->GetResourceManager().Destroy(detailShapeNoise);
 	device->GetResourceManager().Destroy(curlShapeNoise);
 	device->GetResourceManager().Destroy(environmentClouds);
+	device->GetResourceManager().Destroy(shadowCascadeBuffer);
+	if (device->GetResourceManager().Valid(shadowMap))
+	{
+		device->GetResourceManager().Destroy(shadowMap);
+	}
 }
 
 void Clouds::Initialize(RenderDevice* inDevice)
@@ -75,10 +225,17 @@ void Clouds::Initialize(RenderDevice* inDevice)
 
 	CvarCreate("cloudRayMarchQuality", "Controls the ray march quality of the clouds. Increasing quality degrades performance. 0=lowDetail, 1=default, 2=groundTruth", 1);
 	CvarCreate("cloudRenderScale", "Controls the render scale of the volumetric clouds", 0.25f);
-	CvarCreate("cloudDebugVisualization", "Cloud debug visualisation: 0=off, 1=transmittance, 2=march count, 3=normal vector", 0);
+	CvarCreate("cloudDebugVisualization", "Cloud debug visualisation: 0=off, 1=transmittance, 2=march count, 3=normal vector, 4=cloud shadow map", 0);
 	CvarCreate("cloudReflectionsEnabled", "Bake clouds into the IBL luminance cube so they appear in reflections", 1);
 	CvarCreate("atmosphereVisibilityContributeGeometry", "Geometry casts volumetric light shafts. 0=off, 1=on", 1);
 	CvarCreate("atmosphereVisibilityContributeClouds", "Clouds cast volumetric light shafts. 0=off, 1=on", 1);
+
+	CvarCreate("cloudShadowMapEnabled", "Clouds cast shadows on surfaces. 0=off, 1=on", 1);
+	CvarCreate("cloudShadowMapCascades", "Number of cloud shadow map cascades, from 1 to 4", 3);
+	CvarCreate("cloudShadowMapResolution", "Resolution of each cloud shadow map cascade", 512);
+	CvarCreate("cloudShadowMapExtent", "Width of the first cloud shadow map cascade, in kilometers", 16.f);
+	CvarCreate("cloudShadowMapCascadeScale", "Size ratio between adjacent cloud shadow map cascades", 4.f);
+	CvarCreate("cloudShadowMapSteps", "Ray march steps per cloud shadow map texel with the sun overhead. Up to 3x as many are used when the sun is low", 32);
 
 	weatherLayout = RenderPipelineLayout{}
 		.ComputeShader({ "Clouds/Weather", "Main" });
@@ -101,6 +258,18 @@ void Clouds::Initialize(RenderDevice* inDevice)
 		.ComputeShader({ "Clouds/EnvironmentBake", "CompositeMain" })
 		.Macro({ "CLOUDS_LOW_DETAIL" })  // Use same macros as environmentBakeLayout
 		.Macro({ "CLOUDS_MS_OCTAVES", 1 });
+
+	shadowMapLayout = RenderPipelineLayout{}
+		.ComputeShader({ "Clouds/ShadowMap", "Main" });
+
+	BufferDescription shadowCascadeBufferDesc{
+		.updateRate = ResourceFrequency::Static,
+		.bindFlags = BindFlag::ShaderResource,
+		.accessFlags = AccessFlag::CPUWrite,
+		.size = shadowMaxCascades,
+		.stride = sizeof(ShadowCascade)
+	};
+	shadowCascadeBuffer = device->GetResourceManager().Create(shadowCascadeBufferDesc, VGText("Clouds shadow cascades"));
 
 	TextureDescription weatherDesc{
 		.bindFlags = BindFlag::ShaderResource | BindFlag::UnorderedAccess,
@@ -212,6 +381,8 @@ CloudResources Clouds::Render(RenderGraph& graph, entt::registry& registry, cons
 	{
 		GenerateWeather(list, resources.Get(weatherTag), weatherComp);
 	});
+
+	const auto shadowResources = RenderShadowMap(graph, registry, solarZenithAngle, wind, weatherTag, baseShapeNoiseTag);
 
 	// Bind data is shared in both the bake and composite passes.
 	struct EnvironmentBindData
@@ -428,10 +599,6 @@ CloudResources Clouds::Render(RenderGraph& graph, entt::registry& registry, cons
 			.ComputeShader({ "Clouds/Visibility", "Main" })
 			.Macro({ "CLOUDS_LOW_DETAIL" })  // Always low detail, no matter the quality setting
 			.Macro({ "CLOUDS_MS_OCTAVES", 1 });  // No multi-scattering.
-			// Interestingly, applying the ONLY_DEPTH macro does not appear to help performance. The issue there is likely the transmittance
-			// approximation being too conservative and allowing too many steps into the cloud. However, if this is done then small clouds
-			// will yield too much shadow and does not look visibily correct.
-			//.Macro({ "CLOUDS_ONLY_DEPTH" });
 		
 		if (geometryContribution)
 			visibilityLayout.Macro({ "VISIBILITY_ENABLE_GEOMETRY" });
@@ -578,5 +745,5 @@ CloudResources Clouds::Render(RenderGraph& graph, entt::registry& registry, cons
 	lastFrameDepthUpscaled = cloudDepthUpscaled;
 	lastFrameVisibilityUpscaled = cloudVisibilityUpscaled;
 
-	return { cloudOutputUpscaled, cloudDepthUpscaled, cloudVisibilityUpscaled, cirrusTag, weatherTag };
+	return { cloudOutputUpscaled, cloudDepthUpscaled, cloudVisibilityUpscaled, cirrusTag, weatherTag, shadowResources };
 }

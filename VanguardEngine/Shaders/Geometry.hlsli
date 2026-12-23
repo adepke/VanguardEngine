@@ -75,4 +75,29 @@ bool RaySphereIntersection(float3 origin, float3 direction, float3 center, float
 	return true;
 }
 
+// Same as RaySphereIntersection, but far more precise for a very large sphere with the coordinate origin near its surface,
+// such as the planet. Squaring the planet radius leaves only about 0.3 meters of height precision, which turns into many
+// meters of distance at grazing angles. This expands the terms so that the squared center and radius cancel out before
+// anything that varies per ray is added. Offers no benefit if the coordinate origin is far from the surface.
+bool RaySphereIntersectionPrecise(float3 origin, float3 direction, float3 center, float radius, out float2 solutions)
+{
+	const float b = dot(origin, direction) - dot(center, direction);
+	const float c = dot(origin, origin) - 2.f * dot(origin, center) + (dot(center, center) - radius * radius);
+	const float discriminant = b * b - c;
+
+	solutions = 0.xx;
+	if (discriminant < 0.f)
+		return false;
+	// Additional check to prevent intersections behind the ray.
+	if (c > 0.f && b > 0.f)
+		return false;
+
+	// Avoids cancellation between b and the root.
+	const float q = -(b + (b >= 0.f ? 1.f : -1.f) * sqrt(discriminant));
+	const float other = q != 0.f ? c / q : 0.f;
+	solutions = float2(min(q, other), max(q, other));
+
+	return true;
+}
+
 #endif  // __GEOMETRY_HLSLI__

@@ -106,6 +106,13 @@ float SampleCloudDensity(Texture2D<float3> weatherTexture, Texture3D<float> base
 
 	const float heightGradient = GetDensityHeightGradientForPoint(position, type);
 
+#ifdef CLOUDS_SKIP_EMPTY_NOISE
+	// The base shape can only reduce the density from here, so skip the noise if the remap below is always zero.
+	// This is slower in the primary cloud ray march, so it needs to be opted into.
+	if (heightGradient <= 1.0 - coverage)
+		return 0.0;
+#endif
+
 	// Apply wind distortion for sampling density noise.
 	const float timeDilation = 0.3;
 	position.xy += wind * time * timeDilation;
@@ -402,7 +409,6 @@ MARCH_RESULT RayMarchInternal(Texture3D<float> baseShapeNoiseTexture, Texture3D<
 	const float zDot = abs(dot(direction, float3(0, 0, 1)));
 	const float viewDotLight = dot(direction, sunDirection);
 
-#if !defined(CLOUDS_ONLY_DEPTH)
 	// Load common lighting info for the march. The sky SH comes from a probe in the cloud layer,
 	// no need to have more than 1 probe in the clouds, so sky ambience can be loaded here too.
 	const float3 sunIrradiance = LoadSunIrradianceCloud(atmosphereIrradiance) * sunEnergyBoost;
@@ -433,7 +439,6 @@ MARCH_RESULT RayMarchInternal(Texture3D<float> baseShapeNoiseTexture, Texture3D<
 	}
 	// Normalize the ambient gain so it's not contributing more energy with more octaves.
 	const float msAmbientScale = msAmbientGain / msAmbientNorm;
-#endif  // !CLOUDS_ONLY_DEPTH
 
 	// Low detail reduces step count as well.
 #ifndef CLOUDS_LOW_DETAIL
@@ -544,8 +549,6 @@ MARCH_RESULT RayMarchInternal(Texture3D<float> baseShapeNoiseTexture, Texture3D<
 			// Scale the density from the non-cone sample, which doesn't already factor in the multiplier.
 			cloudDensity *= density;
 
-			// Depth-only rendering does not need to evaluate the lighting model.
-#if !defined(CLOUDS_ONLY_DEPTH)
 			const float opticalDepthToSun = SampleCloudOpticalDepthCone(weatherTexture, baseShapeNoiseTexture, detailShapeNoiseTexture, curlNoiseTexture, position, wind, time, density);
 
 			const float3 cloudNormal = ComputeCloudNormal(weatherTexture, baseShapeNoiseTexture, detailShapeNoiseTexture, curlNoiseTexture, position, wind, time);
@@ -590,11 +593,6 @@ MARCH_RESULT RayMarchInternal(Texture3D<float> baseShapeNoiseTexture, Texture3D<
 				}
 #endif
 			}
-#else
-			// Very simple approximation of transmittance.
-			float simpleExtinction = 0.08;
-			transmittance *= exp(-simpleExtinction * smallStepSize * 1000.0).xxx;
-#endif  // CLOUDS_ONLY_DEPTH
 
 			// Update the depth until about 50% light transmittance, this is a decent approximation given that clouds have no surface.
 			// #TODO: Use Frostbite's improved depth approximation, also look at bitsquid's method.
@@ -650,21 +648,7 @@ MARCH_RESULT RayMarchClouds(Texture3D<float> baseShapeNoiseTexture, Texture3D<fl
 
 	float3 origin = camera.position.xyz;
 
-#ifndef CLOUDS_CAMERA_IN_KILOMETERS
 	origin *= 1.0 / 1000.0;  // Meters to kilometers.
-#endif
-
-#ifdef CLOUDS_RENDER_ORTHOGRAPHIC
-	// Find two perpendicular vectors in the plane defined by the ray direction. PlaneA is defined along the Y axis
-	// since the sun will never have a Y component to its vector.
-	const float3 planeA = float3(0.f, 1.f, 0.f);
-	const float3 planeB = cross(direction, planeA);
-	const float2 uvScaled = jitteredUv * 2.0 - 1.0;
-
-	// Not sure why the 0.5 is needed.. oh well
-	origin += uvScaled.x * -planeA * CLOUDS_ORTHOGRAPHIC_SCALE * 0.5f;
-	origin += uvScaled.y * planeB * CLOUDS_ORTHOGRAPHIC_SCALE * 0.5f;
-#endif
 
 	const float planetRadius = 6360.0;  // #TODO: Get from atmosphere data.
 

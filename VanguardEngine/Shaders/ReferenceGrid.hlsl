@@ -93,7 +93,7 @@ PSOutput PSMain(PSInput input)
 
 	// Note: do not early discard! Derivates share across the 2x2 pixel quad, so always evaluate the grid first.
 	float2 intersections;
-	bool hit = RaySphereIntersection(rayOriginKm, rayDirection, planetCenter, gridSphereRadiusKm, intersections);
+	bool hit = RaySphereIntersectionPrecise(rayOriginKm, rayDirection, planetCenter, gridSphereRadiusKm, intersections);
 	float t = all(intersections > 0) ? min(intersections.x, intersections.y) : max(intersections.x, intersections.y);  // Kilometers.
 	float3 hitPointMeters = rayOriginMeters + rayDirection * (t * 1000.0);
 

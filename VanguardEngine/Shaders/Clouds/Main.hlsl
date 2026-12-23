@@ -52,11 +52,7 @@ PixelIn VSMain(VertexIn input)
 }
 
 [RootSignature(RS)]
-#ifdef CLOUDS_ONLY_DEPTH
-float PSMain(PixelIn input) : SV_Target
-#else
 float4 PSMain(PixelIn input) : SV_Target
-#endif
 {
 	StructuredBuffer<Camera> cameraBuffer = ResourceDescriptorHeap[bindData.cameraBuffer];
 	Camera camera = cameraBuffer[bindData.cameraIndex];
@@ -69,12 +65,7 @@ float4 PSMain(PixelIn input) : SV_Target
 	float2 jitteredUv = JitterUv(alignedUv, bindData.upscaledResolution, bindData.timeSlice);
 	
 	float3 sunDirection = float3(sin(bindData.solarZenithAngle), 0.f, cos(bindData.solarZenithAngle));
-#ifdef CLOUDS_RENDER_ORTHOGRAPHIC
-	// This is equivalent to -sunDirection.
-	float3 rayDirection = ComputeRayDirection(camera, 0.5.xx);
-#else
 	float3 rayDirection = ComputeRayDirection(camera, jitteredUv);
-#endif
 
 	Texture3D<float> baseShapeNoiseTexture = ResourceDescriptorHeap[bindData.baseShapeNoiseTexture];
 	Texture3D<float> detailShapeNoiseTexture = ResourceDescriptorHeap[bindData.detailShapeNoiseTexture];
@@ -101,9 +92,6 @@ float4 PSMain(PixelIn input) : SV_Target
 		sunDirection, bindData.wind, bindData.time, bindData.densityMultiplier, scatteredLuminance, transmittance, depth);
 #endif
 
-#ifdef CLOUDS_ONLY_DEPTH
-	return depth;
-#else
 	RWTexture2D<float> depthTexture = ResourceDescriptorHeap[bindData.depthTexture];
 	depthTexture[input.uv * bindData.outputResolution] = depth;
 
@@ -119,5 +107,4 @@ float4 PSMain(PixelIn input) : SV_Target
 #endif
 
 	return output;
-#endif
 }

@@ -474,7 +474,11 @@ void Atmosphere::Render(RenderGraph& graph, AtmosphereResources resourceHandles,
 	composePass.Read(cloudResources.cloudsDepth, ResourceBind::SRV);
 	composePass.Read(cloudResources.cloudsVisibilityMap, ResourceBind::SRV);
 	composePass.Read(cloudResources.cloudsCirrus, ResourceBind::SRV);
-	composePass.Read(cloudResources.weather, ResourceBind::SRV);
+	if (cloudResources.shadows)
+	{
+		composePass.Read(cloudResources.shadows->shadowMap, ResourceBind::SRV);
+		composePass.Read(cloudResources.shadows->cascadeBuffer, ResourceBind::SRV);
+	}
 	composePass.Read(depthStencil, ResourceBind::SRV);
 	composePass.Write(outputHDR, TextureView{}.UAV("", 0));
 	composePass.Bind([&, cameraBuffer, resourceHandles, cloudResources, depthStencil, outputHDR, solarZenithAngle, weatherComp]
@@ -493,6 +497,8 @@ void Atmosphere::Render(RenderGraph& graph, AtmosphereResources resourceHandles,
 			composeLayout.Macro({ "CLOUDS_DEBUG_MARCHCOUNT" });
 		else if (cloudDebugMode == 3)
 			composeLayout.Macro({ "CLOUDS_DEBUG_NORMALVECTOR" });
+		else if (cloudDebugMode == 4)
+			composeLayout.Macro({ "CLOUDS_DEBUG_SHADOW" });
 
 		list.BindPipeline(composeLayout);
 
@@ -504,7 +510,7 @@ void Atmosphere::Render(RenderGraph& graph, AtmosphereResources resourceHandles,
 			uint32_t cloudsDepthTexture;
 			uint32_t cloudsVisibilityTexture;
 			uint32_t cloudsCirrusTexture;
-			uint32_t weatherTexture;
+			uint32_t cloudShadowMap;
 			uint32_t geometryDepthTexture;
 			uint32_t outputTexture;
 			uint32_t transmissionTexture;
@@ -514,6 +520,7 @@ void Atmosphere::Render(RenderGraph& graph, AtmosphereResources resourceHandles,
 			float globalWeatherCoverage;
 			float time;
 			XMFLOAT2 wind;
+			uint32_t cloudShadowCascadeBuffer;
 		} bindData;
 
 		bindData.cameraBuffer = resources.Get(cameraBuffer);
@@ -523,7 +530,8 @@ void Atmosphere::Render(RenderGraph& graph, AtmosphereResources resourceHandles,
 		bindData.cloudsDepthTexture = resources.Get(cloudResources.cloudsDepth);
 		bindData.cloudsVisibilityTexture = resources.Get(cloudResources.cloudsVisibilityMap);
 		bindData.cloudsCirrusTexture = resources.Get(cloudResources.cloudsCirrus);
-		bindData.weatherTexture = resources.Get(cloudResources.weather);
+		bindData.cloudShadowMap = cloudResources.shadows ? resources.Get(cloudResources.shadows->shadowMap) : 0;
+		bindData.cloudShadowCascadeBuffer = cloudResources.shadows ? resources.Get(cloudResources.shadows->cascadeBuffer) : 0;
 		bindData.geometryDepthTexture = resources.Get(depthStencil);
 		bindData.outputTexture = resources.Get(outputHDR, "");
 		bindData.transmissionTexture = resources.Get(resourceHandles.transmittanceHandle);

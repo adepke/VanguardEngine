@@ -2267,6 +2267,7 @@ void EditorUI::DrawAtmosphereControls(RenderDevice* device, entt::registry& regi
 			}
 			
 			CvarHelpers::Slider("cloudRenderScale", "Render scale", 0.1f, 1.f);
+			CvarHelpers::Checkbox("cloudShadowMapEnabled", "Surface shadows");
 
 			// Debug tools.
 			static const char* cloudDebugModes[] = {
@@ -2274,6 +2275,7 @@ void EditorUI::DrawAtmosphereControls(RenderDevice* device, entt::registry& regi
 				"Transmittance",
 				"Ray march count",
 				"Normal vector",
+				"Cloud shadow map",
 			};
 			CvarHelpers::Combo("cloudDebugVisualization", "Debug view", cloudDebugModes, IM_ARRAYSIZE(cloudDebugModes));
 			

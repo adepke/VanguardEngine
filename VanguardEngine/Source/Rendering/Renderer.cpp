@@ -251,43 +251,6 @@ void Renderer::UpdateCameraBuffer(const entt::registry& registry)
 		.aspectRatio = static_cast<float>(backBuffer.description.width) / static_cast<float>(backBuffer.description.height)
 	});
 
-	float solarZenithAngle = 0.f;
-	if (registry.valid(atmosphere.sunLight))
-	{
-		solarZenithAngle = registry.get<TimeOfDayComponent>(atmosphere.sunLight).solarZenithAngle;
-	}
-
-	// Sun-view orthographic camera. In kilometers instead of meters for precision. Shadow map is not accurate otherwise.
-	const float sunNearPlane = 1;
-	const float sunFarPlane = 50000 / 1000.f;
-	const float sunHeight = 10000 / 1000.f;
-	const auto sunRotationMatrix = XMMatrixRotationY(solarZenithAngle);
-	const auto sunForward = XMVector4Transform(XMVectorSet(0.f, 0.f, -1.f, 0.f), sunRotationMatrix);
-	const auto sunUpward = XMVector4Transform(XMVectorSet(1.f, 0.f, 0.f, 0.f), sunRotationMatrix);
-	auto sunPosition = XMVectorSet(0, 0, sunHeight, 0);
-	sunPosition = XMVector4Transform(sunPosition, sunRotationMatrix);
-	XMFLOAT4 sunPositionFloat;
-	XMStoreFloat4(&sunPositionFloat, sunPosition);
-	auto sunView = XMMatrixLookAtRH(sunPosition, sunPosition + sunForward, sunUpward);
-	const auto viewSize = 100.f;
-	auto sunProjection = XMMatrixOrthographicRH(viewSize, viewSize, sunNearPlane, sunFarPlane);
-	cameras.emplace_back(Camera{
-		.position = sunPositionFloat,
-		.view = sunView,
-		.projection = sunProjection,
-		.inverseView = XMMatrixInverse(nullptr, sunView),
-		.inverseProjection = XMMatrixInverse(nullptr, sunProjection),
-		.lastFramePosition = sunPositionFloat,
-		.lastFrameView = XMMatrixIdentity(),  // We should never need last frame matrices for this camera.
-		.lastFrameProjection = XMMatrixIdentity(),
-		.lastFrameInverseView = XMMatrixIdentity(),
-		.lastFrameInverseProjection = XMMatrixIdentity(),
-		.nearPlane = sunNearPlane,
-		.farPlane = sunFarPlane,
-		.fieldOfView = 0,
-		.aspectRatio = static_cast<float>(backBuffer.description.width) / static_cast<float>(backBuffer.description.height)
-	});
-
 	device->GetResourceManager().Write(cameraBuffer, cameras);
 }
 
@@ -433,7 +396,7 @@ void Renderer::Initialize(std::unique_ptr<WindowFrame>&& inWindow, std::unique_p
 	cameraBufferDesc.updateRate = ResourceFrequency::Static;
 	cameraBufferDesc.bindFlags = BindFlag::ShaderResource;
 	cameraBufferDesc.accessFlags = AccessFlag::CPUWrite;
-	cameraBufferDesc.size = 3;  // #TODO: Better camera management.
+	cameraBufferDesc.size = 2;  // #TODO: Better camera management.
 	cameraBufferDesc.stride = sizeof(Camera);
 
 	cameraBuffer = device->GetResourceManager().Create(cameraBufferDesc, VGText("Camera buffer"));
@@ -701,11 +664,15 @@ void Renderer::Render(entt::registry& registry)
 	forwardPass.Read(iblResources.prefilterTag, ResourceBind::SRV);
 	forwardPass.Read(iblResources.brdfTag, ResourceBind::SRV);
 	forwardPass.Read(atmosphereIrradiance, ResourceBind::SRV);
-	forwardPass.Read(cloudResources.weather, ResourceBind::SRV);
 	forwardPass.Read(meshIndirectCulledRenderArgsTag, ResourceBind::Indirect);
 	if (sunShadowTag)
 	{
 		forwardPass.Read(*sunShadowTag, ResourceBind::SRV);
+	}
+	if (cloudResources.shadows)
+	{
+		forwardPass.Read(cloudResources.shadows->shadowMap, ResourceBind::SRV);
+		forwardPass.Read(cloudResources.shadows->cascadeBuffer, ResourceBind::SRV);
 	}
 	forwardPass.Output(outputHDRTag, OutputBind::RTV, LoadType::Clear);
 	forwardPass.Bind([&](CommandList& list, RenderPassResources& resources)
@@ -737,11 +704,12 @@ void Renderer::Render(entt::registry& registry)
 			uint32_t lightBuffer;
 			uint32_t atmosphereIrradianceBuffer;
 			float globalWeatherCoverage;
-			uint32_t weatherTexture;
+			uint32_t cloudShadowMap;
 			uint32_t sunShadowTexture;
 			ClusterData clusterData;
 			IblData iblData;
 			uint32_t outputResolution[2];
+			uint32_t cloudShadowCascadeBuffer;
 		} bindData;
 
 		bindData.objectBuffer = resources.Get(instanceBufferTag);
@@ -752,7 +720,8 @@ void Renderer::Render(entt::registry& registry)
 		bindData.lightBuffer = resources.Get(lightBufferTag);
 		bindData.atmosphereIrradianceBuffer = resources.Get(atmosphereIrradiance);
 		bindData.globalWeatherCoverage = weatherComp.coverage;  // #TODO: Scale by precipitation?
-		bindData.weatherTexture = resources.Get(cloudResources.weather);
+		bindData.cloudShadowMap = cloudResources.shadows ? resources.Get(cloudResources.shadows->shadowMap) : 0;
+		bindData.cloudShadowCascadeBuffer = cloudResources.shadows ? resources.Get(cloudResources.shadows->cascadeBuffer) : 0;
 		bindData.sunShadowTexture = sunShadowTag ? resources.Get(*sunShadowTag) : 0;
 		bindData.clusterData = clusterData;
 		bindData.iblData = iblData;

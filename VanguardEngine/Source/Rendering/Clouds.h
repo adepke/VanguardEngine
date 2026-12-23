@@ -6,12 +6,22 @@
 #include <Rendering/RenderGraphResource.h>
 #include <Rendering/ResourceHandle.h>
 
+#include <array>
+#include <optional>
+
 class RenderDevice;
 class RenderGraph;
 class CommandList;
 class Atmosphere;
 struct WeatherComponent;
 struct AccelerationStructureResources;
+
+// Only valid if cloud shadows are being rendered.
+struct CloudShadowResources
+{
+	RenderResource shadowMap;
+	RenderResource cascadeBuffer;
+};
 
 struct CloudResources
 {
@@ -20,6 +30,7 @@ struct CloudResources
 	RenderResource cloudsVisibilityMap;
 	RenderResource cloudsCirrus;
 	RenderResource weather;
+	std::optional<CloudShadowResources> shadows;
 };
 
 class Clouds
@@ -47,6 +58,7 @@ private:
 	RenderPipelineLayout curlNoiseLayout;
 	RenderPipelineLayout environmentBakeLayout;
 	RenderPipelineLayout environmentCompositeLayout;  // Composites the cube over the IBL sky luminance.
+	RenderPipelineLayout shadowMapLayout;
 
 	TextureHandle weather;  // 2D, channels: coverage, type, precipitation.
 	// Schneider separates density noise into FBM components and composes them while
@@ -64,12 +76,40 @@ private:
 	// Tracks accumulation frames, set to 0 for a full re-bake of the cube.
 	uint32_t environmentBakeCounter = 0;
 
+	static constexpr uint32_t shadowMaxCascades = 4;  // Keep in sync with ShadowMap.hlsli.
+
+	// Describes a cascade as it was last rendered. All units are in kilometers.
+	struct ShadowCascade
+	{
+		XMFLOAT3 right;
+		float size = 0.f;  // 0 if the cascade is unused.
+		XMFLOAT3 up;
+		float padding0;
+		XMFLOAT3 sunDirection;  // Towards the sun.
+		float padding1;
+		XMFLOAT2 center;  // Projected onto right and up.
+		XMFLOAT2 padding2;
+	};
+
+	TextureHandle shadowMap;  // 2D array, one slice per cascade. See ShadowMap.hlsli for the encoding.
+	BufferHandle shadowCascadeBuffer;
+	std::array<ShadowCascade, shadowMaxCascades> shadowCascades;
+	// Last used cvar values, everything is thrown away if any of these change.
+	uint32_t shadowCascadeCount = 0;
+	uint32_t shadowResolution = 0;
+	float shadowExtent = 0.f;
+	float shadowCascadeScale = 0.f;
+	bool shadowMapValid = false;  // If false, all cascades are rendered in the next update.
+	uint32_t shadowUpdateCounter = 0;  // Selects which of the outer cascades to update.
+
 	RenderResource lastFrameScatteringUpscaled;
 	RenderResource lastFrameDepthUpscaled;
 	RenderResource lastFrameVisibilityUpscaled;
 
 	void GenerateWeather(CommandList& list, uint32_t weatherTexture, const WeatherComponent& weather);
 	void GenerateNoise(CommandList& list, uint32_t baseShapeTexture, uint32_t detailShapeTexture, uint32_t curlShapeTexture);
+	std::optional<CloudShadowResources> RenderShadowMap(RenderGraph& graph, const entt::registry& registry, float solarZenithAngle, XMFLOAT2 wind,
+		const RenderResource weatherTag, const RenderResource baseShapeNoiseTag);
 
 public:
 	~Clouds();

@@ -16,7 +16,7 @@ struct BindData
 	uint cloudsDepthTexture;
 	uint cloudsVisibilityTexture;
 	uint cloudsCirrusTexture;
-	uint weatherTexture;
+	uint cloudShadowMap;
 	uint geometryDepthTexture;
 	uint outputTexture;
 	uint transmissionTexture;
@@ -26,9 +26,14 @@ struct BindData
 	float globalWeatherCoverage;
 	float time;
 	float2 wind;
+	uint cloudShadowCascadeBuffer;
 };
 
 ConstantBuffer<BindData> bindData : register(b0);
+
+// Fraction of sunlight that reaches the planet surface under fully opaque clouds. The cloud shadow map only has direct
+// transmittance, but clouds also scatter a lot of light downwards. Increase to soften the shadows.
+static const float cloudShadowMinTransmittance = 0.25f;
 
 float3 SampleCirrusClouds(Texture2D<float4> cirrusTexture, float3 planetCenter, float3 cameraPosition, float3 rayDirection, out float3 hitPosition)
 {
@@ -72,6 +77,24 @@ float3 SampleCirrusClouds(Texture2D<float4> cirrusTexture, float3 planetCenter, 
 	return cirrusTexture.Sample(bilinearWrap, uv).aaa * opacityScale;
 }
 
+#ifdef CLOUDS_DEBUG_SHADOW
+// Displays the cloud shadow on a surface, tinted by cascade.
+float3 DebugCloudShadow(float3 position)
+{
+	static const float3 cascadeTints[cloudShadowMaxCascades + 1] = {
+		float3(1.0, 0.6, 0.6),
+		float3(0.6, 1.0, 0.6),
+		float3(0.6, 0.6, 1.0),
+		float3(1.0, 1.0, 0.6),
+		float3(1.0, 1.0, 1.0)  // Outside of the shadow map.
+	};
+
+	uint cascade;
+	const float visibility = CalculateSunVisibility(position, bindData.globalWeatherCoverage, bindData.cloudShadowMap, bindData.cloudShadowCascadeBuffer, cascade);
+	return visibility * cascadeTints[cascade] * 0.1f;  // Compensate for the default exposure.
+}
+#endif
+
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void Main(uint3 dispatchId : SV_DispatchThreadID)
@@ -82,7 +105,6 @@ void Main(uint3 dispatchId : SV_DispatchThreadID)
 	Texture2D<float> cloudsDepthTexture = ResourceDescriptorHeap[bindData.cloudsDepthTexture];
 	Texture2D<float2> cloudsVisibilityTexture = ResourceDescriptorHeap[bindData.cloudsVisibilityTexture];
 	Texture2D<float4> cloudsCirrusTexture = ResourceDescriptorHeap[bindData.cloudsCirrusTexture];
-	Texture2D<float3> weatherTexture = ResourceDescriptorHeap[bindData.weatherTexture];
 	Texture2D<float> geometryDepthTexture = ResourceDescriptorHeap[bindData.geometryDepthTexture];
 	RWTexture2D<float4> outputTexture = ResourceDescriptorHeap[bindData.outputTexture];
 
@@ -96,7 +118,6 @@ void Main(uint3 dispatchId : SV_DispatchThreadID)
 		return;
 
 	Camera camera = cameraBuffer[bindData.cameraIndex];
-	Camera sunCamera = cameraBuffer[2];  // #TODO: Remove this terrible hardcoding.
 	
 	AtmosphereData atmosphere = atmosphereBuffer[0];
 	
@@ -154,22 +175,23 @@ void Main(uint3 dispatchId : SV_DispatchThreadID)
 
 		float3 inputColor = outputTexture[dispatchId.xy].xyz;
 		finalColor = inputColor;
+
+#ifdef CLOUDS_DEBUG_SHADOW
+		finalColor = DebugCloudShadow(cameraPosition + rayDirection * depth);
+#endif
 	}
 
 	else
 	{
 		// Didn't hit any geometry, but could've hit the planet surface.
 
-		float3 p = cameraPosition - planetCenter;
-		float pDotRay = dot(p, rayDirection);
-		float intersectionDistance = -pDotRay - sqrt(planetCenter.z * planetCenter.z - (dot(p, p) - (pDotRay * pDotRay)));
-
-		if (intersectionDistance > 0.f)
+		float2 planetIntersect;
+		if (RaySphereIntersectionPrecise(cameraPosition, rayDirection, planetCenter, -planetCenter.z, planetIntersect) && planetIntersect.x > 0.f)
 		{
 			// Hit the planet, compute the sun and sky light reflecting off, with the aerial perspective to that point.
 
-			float3 hitPosition = cameraPosition + rayDirection * intersectionDistance;
-			lastDepth = intersectionDistance;
+			float3 hitPosition = cameraPosition + rayDirection * planetIntersect.x;
+			lastDepth = planetIntersect.x;
 			lastDepthIsGround = true;  // True planet surface hit.
 			float3 surfaceNormal = normalize(hitPosition - planetCenter);
 			
@@ -178,10 +200,15 @@ void Main(uint3 dispatchId : SV_DispatchThreadID)
 			GetSunAndSkyIrradiance(atmosphere, transmittanceLut, irradianceLut, bilinearWrap, hitPosition - planetCenter, surfaceNormal, sunDirection, sunIrradiance, skyIrradiance);
 		
 			// The irradiance on the planet surface is heavily influenced by visibility.
-			float sunVisibility = CalculateSunVisibility(hitPosition, sunDirection, weatherTexture);
+			float sunVisibility = CalculateSunVisibility(hitPosition, bindData.globalWeatherCoverage, bindData.cloudShadowMap, bindData.cloudShadowCascadeBuffer);
+			sunVisibility = lerp(cloudShadowMinTransmittance, 1.f, sunVisibility);
 			float skyVisibility = CalculateSkyVisibility(hitPosition, bindData.globalWeatherCoverage);
 			
 			finalColor = atmosphere.surfaceColor * (1.f / pi) * ((sunIrradiance * sunVisibility) + (skyIrradiance * skyVisibility));
+
+#ifdef CLOUDS_DEBUG_SHADOW
+			finalColor = DebugCloudShadow(hitPosition);
+#endif
 		}
 		
 		else
@@ -256,7 +283,7 @@ void Main(uint3 dispatchId : SV_DispatchThreadID)
 		lastDepth = depth;
 
 		// Debug rendering should not have aerial perspective applied.
-#if defined(CLOUDS_DEBUG_MARCHCOUNT) || defined(CLOUDS_DEBUG_NORMALVECTOR)
+#if defined(CLOUDS_DEBUG_MARCHCOUNT) || defined(CLOUDS_DEBUG_NORMALVECTOR) || defined(CLOUDS_DEBUG_SHADOW)
 		finalColor = finalColor * cloudsTransmittance + cloudsScattering;
 #elif defined(CLOUDS_DEBUG_TRANSMITTANCE)
 		finalColor = cloudsTransmittance;
@@ -294,7 +321,9 @@ void Main(uint3 dispatchId : SV_DispatchThreadID)
 		perspectiveScattering = GetSkyRadiance(atmosphere, transmittanceLut, scatteringLut, bilinearWrap, cameraPosition - planetCenter, rayDirection, shadowStart, shadowLength, sunDirection, perspectiveTransmittance);
 	}
 	
+#ifndef CLOUDS_DEBUG_SHADOW
 	finalColor = finalColor * perspectiveTransmittance + perspectiveScattering;
+#endif
 	
 	outputTexture[dispatchId.xy] = float4(finalColor, 1);
 }

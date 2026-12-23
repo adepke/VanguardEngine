@@ -5,6 +5,7 @@
 
 #include "Constants.hlsli"
 #include "Camera.hlsli"
+#include "Geometry.hlsli"
 #include "Volumetrics/PhaseFunctions.hlsli"
 
 // Atmospheric scattering, inspired by "Precomputed Atmospheric Rendering" [https://hal.inria.fr/inria-00288758/en]
@@ -829,13 +830,10 @@ float4 GetPlanetSurfaceRadiance(AtmosphereData atmosphere, float3 planetCenter, 
 	float shadowStart, float shadowLength, float3 sunDirection, float globalWeatherCoverage, Texture2D transmittanceLut,
 	Texture3D scatteringLut, Texture2D irradianceLut, SamplerState lutSampler)
 {
-	float3 p = cameraPosition - planetCenter;
-	float pDotRay = dot(p, rayDirection);
-	float intersectionDistance = -pDotRay - sqrt(planetCenter.z * planetCenter.z - (dot(p, p) - (pDotRay * pDotRay)));
-
-	if (intersectionDistance > 0.f)
+	float2 planetIntersect;
+	if (RaySphereIntersectionPrecise(cameraPosition, rayDirection, planetCenter, -planetCenter.z, planetIntersect) && planetIntersect.x > 0.f)
 	{
-		float3 surfacePoint = cameraPosition + rayDirection * intersectionDistance;
+		float3 surfacePoint = cameraPosition + rayDirection * planetIntersect.x;
 		float3 surfaceNormal = normalize(surfacePoint - planetCenter);
 
 		float3 sunIrradiance;
