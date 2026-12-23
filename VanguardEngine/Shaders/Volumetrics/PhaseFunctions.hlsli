@@ -76,11 +76,11 @@ float JendersieDEonPhase(float nu, float dropletDiameter)
 	const float gHG = exp(-0.0990567 / (d - 1.67154));
 	// Draine lobe: bulk shape (forward asymmetry plus the cos^2 angular term gives most of the
 	// off-peak distribution).
-	const float gD = exp(-2.20679 / (d + 3.91029)) - 0.428934;
+	const float gD = exp(-2.20679 / (d + 3.91029) - 0.428934);
 	// cos^2 angular asymmetry of the Draine lobe.
 	const float alpha = exp(3.62489 - 8.29288 / (d + 5.52825));
 	// Weight of the Draine lobe vs the HG forward peak.
-	const float wD = exp(-0.599085 / (d - 0.641583)) - 0.665888;
+	const float wD = exp(-0.599085 / (d - 0.641583) - 0.665888);
 
 	const float hg = HenyeyGreensteinPhase(nu, gHG);
 	const float draine = DrainePhase(nu, gD, alpha);
