@@ -2267,7 +2267,7 @@ void EditorUI::DrawAtmosphereControls(RenderDevice* device, entt::registry& regi
 			}
 			
 			CvarHelpers::Slider("cloudRenderScale", "Render scale", 0.1f, 1.f);
-			CvarHelpers::Checkbox("cloudShadowMapEnabled", "Surface shadows");
+			CvarHelpers::Checkbox("cloudShadowMapEnabled", "Cloud shadows");
 
 			// Debug tools.
 			static const char* cloudDebugModes[] = {

@@ -5,25 +5,23 @@
 #include "Camera.hlsli"
 #include "Reprojection.hlsli"
 #include "Atmosphere/Atmosphere.hlsli"
-#include "Clouds/Core.hlsli"
+#include "Atmosphere/Visibility.hlsli"
 #include "Volumetrics/VisibilityMoments.hlsli"
 
 struct BindData
 {
 	uint outputTexture;
-	uint weatherTexture;
-	uint baseShapeNoiseTexture;
+	uint cloudShadowMap;
+	uint cloudShadowCascadeBuffer;
 	uint cameraBuffer;
 	uint cameraIndex;
 	float solarZenithAngle;
 	uint timeSlice;
 	uint geometryDepthTexture;
 	uint blueNoiseTexture;
-	uint atmosphereIrradianceBuffer;
-	float2 wind;
-	float time;
-	uint2 upscaledResolution;
 	uint accelerationStructure;
+	uint2 upscaledResolution;
+	float globalWeatherCoverage;
 };
 
 ConstantBuffer<BindData> bindData : register(b0);
@@ -35,19 +33,11 @@ float2 RayMarch(Camera camera, float2 baseUv, float2 jitteredUv, uint width, uin
 	float3 sunDirection = float3(sin(bindData.solarZenithAngle), 0.f, cos(bindData.solarZenithAngle));
 	float3 rayDirection = ComputeRayDirection(camera, jitteredUv);
 
-	Texture3D<float> baseShapeNoiseTexture = ResourceDescriptorHeap[bindData.baseShapeNoiseTexture];
-	Texture3D<float> detailShapeNoiseTexture;  // Null texture (visibility always marches at low detail).
-	Texture3D<float4> curlNoiseTexture;  // Null texture (visibility always marches at low detail).
-	StructuredBuffer<float3> atmosphereIrradiance = ResourceDescriptorHeap[bindData.atmosphereIrradianceBuffer];
-	Texture2D<float3> weatherTexture = ResourceDescriptorHeap[bindData.weatherTexture];
 	Texture2D<float> geometryDepthTexture = ResourceDescriptorHeap[bindData.geometryDepthTexture];
 	Texture2D<float> blueNoiseTexture = ResourceDescriptorHeap[bindData.blueNoiseTexture];
 	RaytracingAccelerationStructure accelerationStructure = ResourceDescriptorHeap[bindData.accelerationStructure];
 
 	const float planetRadius = 6360.0;  // #TODO: Get from atmosphere data.
-	// How dense the cloud media is. Use a fairly high density so that ray marches early out quickly rather
-	// than stepping through lots of semi translucent clouds.
-	const float densityMultiplier = 2.8f;
 
 	float dist = 0.f;
 	float3 origin = ComputeAtmosphereCameraPosition(camera);
@@ -122,9 +112,6 @@ float2 RayMarch(Camera camera, float2 baseUv, float2 jitteredUv, uint width, uin
 	float stepSize = (marchEnd - marchStart) / 20;
 	dist += jitter * stepSize;
 
-	// Precompute the noise kernel once for this pixel.
-	ComputeNoiseKernel(sunDirection);
-	
 	float totalShadow = 0.f;
 	// First moment (distance-weighted shadow). totalShadowWeighted / totalShadow gives the centroid distance of the
 	// shadow distribution along the ray. The consumer collapses the filtered moments into a single contiguous
@@ -132,9 +119,6 @@ float2 RayMarch(Camera camera, float2 baseUv, float2 jitteredUv, uint width, uin
 	// along the view ray rather than always at one end.
 	float totalShadowWeighted = 0.f;
 	float accumulatedTransmittance = 1.f;  // Used for early out once the ray is fully shadowed
-#ifdef CLOUDS_DEBUG_MARCHCOUNT
-	int totalSteps = 0;
-#endif
 
 	while (dist < marchEnd)
 	{
@@ -160,7 +144,7 @@ float2 RayMarch(Camera camera, float2 baseUv, float2 jitteredUv, uint width, uin
 
 		if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
 		{
-			// This step is fully shadowed, don't bother with cloud march.
+			// This step is fully shadowed, don't bother with clouds.
 			totalShadow += stepSize;
 			totalShadowWeighted += stepSize * dist;
 
@@ -172,46 +156,8 @@ float2 RayMarch(Camera camera, float2 baseUv, float2 jitteredUv, uint width, uin
 		
 #ifdef VISIBILITY_ENABLE_CLOUDS
 
-		float localMarchStart = 0.f;  // Start at the sample point
-		float localMarchEnd = 0.f;
-		
-		// Local march within the cloud layer boundary.
-		float2 topBoundaryIntersect;
-		if (RaySphereIntersection(position, sunDirection, planetCenter, planetRadius + cloudLayerTop, topBoundaryIntersect))
-		{
-			localMarchEnd = topBoundaryIntersect.y;
+		const float transmittance = CalculateSunVisibility(position, bindData.globalWeatherCoverage, bindData.cloudShadowMap, bindData.cloudShadowCascadeBuffer);
 
-			float2 bottomBoundaryIntersect;
-			if (RaySphereIntersection(position, sunDirection, planetCenter, planetRadius + cloudLayerBottom, bottomBoundaryIntersect))
-			{
-				float top = all(topBoundaryIntersect > 0) ? min(topBoundaryIntersect.x, topBoundaryIntersect.y) : max(topBoundaryIntersect.x, topBoundaryIntersect.y);
-				float bottom = all(bottomBoundaryIntersect > 0) ? min(bottomBoundaryIntersect.x, bottomBoundaryIntersect.y) : max(bottomBoundaryIntersect.x, bottomBoundaryIntersect.y);
-				if (all(bottomBoundaryIntersect > 0))
-					top = max(0, min(topBoundaryIntersect.x, topBoundaryIntersect.y));
-				localMarchStart = min(bottom, top);
-				localMarchEnd = max(bottom, top);
-			}
-		}
-		
-		// Ignore any gap, only affects far horizon clouds so we don't care here.
-		float gapStart = 0.f;
-		float gapEnd = 0.f;
-		
-		// March towards the sun.
-		float3 scatteredLuminance;
-		float transmittance;
-		float depth;  // Kilometers.
-#ifdef CLOUDS_DEBUG_MARCHCOUNT
-		int stepCount = RayMarchInternal(baseShapeNoiseTexture, detailShapeNoiseTexture, curlNoiseTexture, atmosphereIrradiance, weatherTexture,
-			position, sunDirection, 0.f, localMarchStart, localMarchEnd, gapStart, gapEnd, sunDirection, bindData.wind, bindData.time,
-			densityMultiplier, scatteredLuminance, transmittance, depth);
-		totalSteps += stepCount;
-#else
-		RayMarchInternal(baseShapeNoiseTexture, detailShapeNoiseTexture, curlNoiseTexture, atmosphereIrradiance, weatherTexture,
-			position, sunDirection, 0.f, localMarchStart, localMarchEnd, gapStart, gapEnd, sunDirection, bindData.wind, bindData.time,
-			densityMultiplier, scatteredLuminance, transmittance, depth);
-#endif
-		
 		// Use the atmosphere's transmittance for natural shadow attenuation.
 		if (transmittance < 1.f)
 		{
@@ -230,12 +176,8 @@ float2 RayMarch(Camera camera, float2 baseUv, float2 jitteredUv, uint width, uin
 		dist += stepSize;
 	}
 
-#ifdef CLOUDS_DEBUG_MARCHCOUNT
-	return float2(totalSteps, 0);
-#else
 	// Output the moments instead of the segment, so we get better accumulation.
 	return EncodeVisibilityMoments(totalShadow, totalShadowWeighted);
-#endif
 }
 
 [RootSignature(RS)]

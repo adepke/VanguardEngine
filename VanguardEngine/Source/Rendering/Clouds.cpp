@@ -228,9 +228,9 @@ void Clouds::Initialize(RenderDevice* inDevice)
 	CvarCreate("cloudDebugVisualization", "Cloud debug visualisation: 0=off, 1=transmittance, 2=march count, 3=normal vector, 4=cloud shadow map", 0);
 	CvarCreate("cloudReflectionsEnabled", "Bake clouds into the IBL luminance cube so they appear in reflections", 1);
 	CvarCreate("atmosphereVisibilityContributeGeometry", "Geometry casts volumetric light shafts. 0=off, 1=on", 1);
-	CvarCreate("atmosphereVisibilityContributeClouds", "Clouds cast volumetric light shafts. 0=off, 1=on", 1);
+	CvarCreate("atmosphereVisibilityContributeClouds", "Clouds cast volumetric light shafts, requires cloudShadowMapEnabled. 0=off, 1=on", 1);
 
-	CvarCreate("cloudShadowMapEnabled", "Clouds cast shadows on surfaces. 0=off, 1=on", 1);
+	CvarCreate("cloudShadowMapEnabled", "Clouds cast shadows on surfaces and in the atmosphere. 0=off, 1=on", 1);
 	CvarCreate("cloudShadowMapCascades", "Number of cloud shadow map cascades, from 1 to 4", 3);
 	CvarCreate("cloudShadowMapResolution", "Resolution of each cloud shadow map cascade", 512);
 	CvarCreate("cloudShadowMapExtent", "Width of the first cloud shadow map cascade, in kilometers", 16.f);
@@ -565,7 +565,7 @@ CloudResources Clouds::Render(RenderGraph& graph, entt::registry& registry, cons
 	});
 
 	const bool geometryContribution = asResources.valid && *CvarGet("atmosphereVisibilityContributeGeometry", int) > 0;
-	const bool cloudsContribution = *CvarGet("atmosphereVisibilityContributeClouds", int) > 0;
+	const bool cloudsContribution = shadowResources && *CvarGet("atmosphereVisibilityContributeClouds", int) > 0;
 
 	auto& visibilityPass = graph.AddPass("Clouds Sky Visibility Pass", ExecutionQueue::Compute, *CvarGet("atmosphereVisibility", int) > 0);
 	// #TODO: rename visibility and consider moving to atmosphere instead.
@@ -581,9 +581,8 @@ CloudResources Clouds::Render(RenderGraph& graph, entt::registry& registry, cons
 	visibilityPass.Read(blueNoiseTag, ResourceBind::SRV);
 	if (cloudsContribution)
 	{
-		visibilityPass.Read(weatherTag, ResourceBind::SRV);
-		visibilityPass.Read(baseShapeNoiseTag, ResourceBind::SRV);  // Low detail marching.
-		visibilityPass.Read(atmosphereIrradiance, ResourceBind::SRV);
+		visibilityPass.Read(shadowResources->shadowMap, ResourceBind::SRV);
+		visibilityPass.Read(shadowResources->cascadeBuffer, ResourceBind::SRV);
 	}
 	if (geometryContribution)
 	{
@@ -591,58 +590,48 @@ CloudResources Clouds::Render(RenderGraph& graph, entt::registry& registry, cons
 	}
 	visibilityPass.Write(cloudVisibility, TextureView{}
 		.UAV("", 0));
-	visibilityPass.Bind([this, geometryContribution, cloudsContribution, cameraBuffer, weatherTag, baseShapeNoiseTag,
-		depthStencil, blueNoiseTag, atmosphereIrradiance, cloudVisibility, solarZenithAngle, wind, asResources]
+	visibilityPass.Bind([this, geometryContribution, cloudsContribution, cameraBuffer, shadowResources, depthStencil, blueNoiseTag,
+		cloudVisibility, solarZenithAngle, weatherComp, asResources]
 		(CommandList& list, RenderPassResources& resources)
 	{
 		auto visibilityLayout = RenderPipelineLayout{}
-			.ComputeShader({ "Clouds/Visibility", "Main" })
-			.Macro({ "CLOUDS_LOW_DETAIL" })  // Always low detail, no matter the quality setting
-			.Macro({ "CLOUDS_MS_OCTAVES", 1 });  // No multi-scattering.
-		
+			.ComputeShader({ "Clouds/Visibility", "Main" });
+
 		if (geometryContribution)
 			visibilityLayout.Macro({ "VISIBILITY_ENABLE_GEOMETRY" });
 		if (cloudsContribution)
 			visibilityLayout.Macro({ "VISIBILITY_ENABLE_CLOUDS" });
 
-		// Only really useful with an inspector attached, no visual cue of the step count here.
-		if (*CvarGet("cloudDebugVisualization", int) == 2)
-			visibilityLayout.Macro({ "CLOUDS_DEBUG_MARCHCOUNT" });
-
 		list.BindPipeline(visibilityLayout);
 
 		struct {
 			uint32_t outputTexture;
-			uint32_t weatherTexture;
-			uint32_t baseShapeNoiseTexture;
+			uint32_t cloudShadowMap;
+			uint32_t cloudShadowCascadeBuffer;
 			uint32_t cameraBuffer;
 			uint32_t cameraIndex;
 			float solarZenithAngle;
 			uint32_t timeSlice;
 			uint32_t geometryDepthTexture;
 			uint32_t blueNoiseTexture;
-			uint32_t atmosphereIrradianceBuffer;
-			XMFLOAT2 wind;
-			float time;
-			uint32_t upscaledResolution[2];
 			uint32_t accelerationStructure;
+			uint32_t upscaledResolution[2];
+			float globalWeatherCoverage;
 		} bindData;
 
 		bindData.outputTexture = resources.Get(cloudVisibility);
-		bindData.weatherTexture = cloudsContribution ? resources.Get(weatherTag) : 0;
-		bindData.baseShapeNoiseTexture = cloudsContribution ? resources.Get(baseShapeNoiseTag) : 0;
+		bindData.cloudShadowMap = cloudsContribution ? resources.Get(shadowResources->shadowMap) : 0;
+		bindData.cloudShadowCascadeBuffer = cloudsContribution ? resources.Get(shadowResources->cascadeBuffer) : 0;
 		bindData.cameraBuffer = resources.Get(cameraBuffer);
 		bindData.cameraIndex = 0;  // #TODO: Support multiple cameras.
 		bindData.solarZenithAngle = solarZenithAngle;
 		bindData.timeSlice = Renderer::Get().GetAppFrame() % 16;
 		bindData.geometryDepthTexture = resources.Get(depthStencil);
 		bindData.blueNoiseTexture = resources.Get(blueNoiseTag);
-		bindData.atmosphereIrradianceBuffer = cloudsContribution ? resources.Get(atmosphereIrradiance) : 0;
-		bindData.time = Renderer::Get().GetAppTime();
-		bindData.wind = wind;
+		bindData.accelerationStructure = geometryContribution ? resources.Get(asResources.tlasTag) : 0;
 		bindData.upscaledResolution[0] = device->renderWidth;
 		bindData.upscaledResolution[1] = device->renderHeight;
-		bindData.accelerationStructure = geometryContribution ? resources.Get(asResources.tlasTag) : 0;
+		bindData.globalWeatherCoverage = weatherComp.coverage;
 
 		list.BindConstants("bindData", bindData);
 
