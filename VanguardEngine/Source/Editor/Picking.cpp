@@ -57,21 +57,15 @@ namespace Picking
 		const float ndcX = u * 2.f - 1.f;
 		const float ndcY = -(v * 2.f - 1.f);
 
-		// Two NDC points spanning the full depth range. Inverse-Z does not matter here: whichever
-		// of z=0 / z=1 corresponds to the near plane will be produced by the inverse of the same
-		// matrix that put the scene there, so the ray direction will be correct either way.
-		const XMVECTOR nearPointNDC = XMVectorSet(ndcX, ndcY, 0.f, 1.f);
-		const XMVECTOR farPointNDC  = XMVectorSet(ndcX, ndcY, 1.f, 1.f);
-
 		const XMMATRIX viewProjection = XMMatrixMultiply(view, projection);
 		const XMMATRIX invViewProjection = XMMatrixInverse(nullptr, viewProjection);
 
-		// TransformCoord performs the perspective divide, giving us proper world-space points.
-		const XMVECTOR nearWorld = XMVector3TransformCoord(nearPointNDC, invViewProjection);
-		const XMVECTOR farWorld  = XMVector3TransformCoord(farPointNDC,  invViewProjection);
+		// The near plane is at z=1 due to the inverse depth. TransformCoord performs the perspective divide, giving us
+		// a proper world-space point.
+		origin = XMVector3TransformCoord(XMVectorSet(ndcX, ndcY, 1.f, 1.f), invViewProjection);
 
-		origin = nearWorld;
-		direction = XMVector3Normalize(XMVectorSubtract(farWorld, nearWorld));
+		// The far plane at z=0 is infinitely far away, so unprojecting it gives a direction (w=0) instead of a point.
+		direction = XMVector3Normalize(XMVector4Transform(XMVectorSet(ndcX, ndcY, 0.f, 1.f), invViewProjection));
 	}
 
 	entt::entity Pick(const entt::registry& registry, XMVECTOR origin, XMVECTOR direction)

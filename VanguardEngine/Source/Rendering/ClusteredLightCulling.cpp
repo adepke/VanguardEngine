@@ -14,6 +14,18 @@
 #include <Core/CoreComponents.h>
 #include <Rendering/RenderUtils.h>
 
+#include <algorithm>
+#include <cmath>
+
+// #TODO: Dynamically reallocate.
+constexpr auto maxDivisionsX = 60;
+constexpr auto maxDivisionsY = 34;
+constexpr auto maxDivisionsZ = 280;
+
+// The far plane is infinite, so the grid is subdivided up to this distance, in meters. Anything further away falls into
+// the last slice, which extends to infinity.
+constexpr float clusterGridDistance = 10000.f;
+
 ClusterGridInfo ClusteredLightCulling::ComputeGridInfo(const entt::registry& registry) const
 {
 	// Make sure there's at least one camera.
@@ -25,12 +37,10 @@ ClusterGridInfo ClusteredLightCulling::ComputeGridInfo(const entt::registry& reg
 	const auto& backBufferComponent = device->GetResourceManager().Get(device->GetBackBuffer());
 
 	float cameraNearPlane;
-	float cameraFarPlane;
 	float cameraFOV;
 	registry.view<const CameraComponent>().each([&](auto entity, const auto& camera)
 	{
 		cameraNearPlane = camera.nearPlane;
-		cameraFarPlane = camera.farPlane;
 		cameraFOV = camera.fieldOfView;
 	});
 
@@ -38,7 +48,8 @@ ClusterGridInfo ClusteredLightCulling::ComputeGridInfo(const entt::registry& reg
 	const auto x = static_cast<uint32_t>(std::ceil(backBufferComponent.description.width / (float)froxelSize));
 	const auto y = static_cast<uint32_t>(std::ceil(backBufferComponent.description.height / (float)froxelSize));
 	const float depthFactor = 1.f + (2.f * std::tan(cameraFOV / 4.f) / (float)y);
-	const auto z = static_cast<uint32_t>(std::floor(std::log(cameraFarPlane / cameraNearPlane) / std::log(depthFactor)));
+	const float slices = std::floor(std::log(clusterGridDistance / cameraNearPlane) / std::log(depthFactor));
+	const auto z = static_cast<uint32_t>(std::clamp(slices, 1.f, static_cast<float>(maxDivisionsZ)));
 
 	return { x, y, z, depthFactor };
 }
@@ -90,11 +101,6 @@ void ClusteredLightCulling::Initialize(RenderDevice* inDevice)
 	CvarCreate("clusteredFroxelSize", "Width and height of a froxel bin in light culling, in pixels", 64);
 
 	device = inDevice;
-
-	// #TODO: Dynamically reallocate.
-	constexpr auto maxDivisionsX = 60;
-	constexpr auto maxDivisionsY = 34;
-	constexpr auto maxDivisionsZ = 280;
 
 	BufferDescription clusterBoundsDesc{};
 	clusterBoundsDesc.updateRate = ResourceFrequency::Static;

@@ -194,14 +194,12 @@ void Renderer::UpdateCameraBuffer(const entt::registry& registry)
 
 	XMFLOAT3 translation;
 	float nearPlane;
-	float farPlane;
 	float fieldOfView;
 	registry.view<const TransformComponent, const CameraComponent>().each([&](auto entity, const auto& transform, const auto& camera)
 	{
 		// #TODO: Support more than one camera.
 		translation = transform.translation;
 		nearPlane = camera.nearPlane;
-		farPlane = camera.farPlane;
 		fieldOfView = camera.fieldOfView;
 	});
 
@@ -226,7 +224,6 @@ void Renderer::UpdateCameraBuffer(const entt::registry& registry)
 		.lastFrameInverseView = XMMatrixInverse(nullptr, globalLastFrameViewMatrix),
 		.lastFrameInverseProjection = XMMatrixInverse(nullptr, globalLastFrameProjectionMatrix),
 		.nearPlane = nearPlane,
-		.farPlane = farPlane,
 		.fieldOfView = fieldOfView,
 		.aspectRatio = static_cast<float>(backBuffer.description.width) / static_cast<float>(backBuffer.description.height)
 	});
@@ -246,7 +243,6 @@ void Renderer::UpdateCameraBuffer(const entt::registry& registry)
 		.lastFrameInverseView = XMMatrixInverse(nullptr, frozenView),
 		.lastFrameInverseProjection = XMMatrixInverse(nullptr, frozenProjection),
 		.nearPlane = nearPlane,
-		.farPlane = farPlane,
 		.fieldOfView = fieldOfView,
 		.aspectRatio = static_cast<float>(backBuffer.description.width) / static_cast<float>(backBuffer.description.height)
 	});

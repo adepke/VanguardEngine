@@ -38,7 +38,7 @@ float4 PSMain(PixelIn input) : SV_Target
 
 	float depth = hiZTexture.Sample(pointClamp, input.uv);
 	float4 output = float4(depth, 0.f, 0.f, 1.f);
-	output.x = 1.f - LinearizeDepth(camera, output.x);
+	output.x = 1.f - NormalizeDepth(camera, output.x);
 
 	return output;
 }

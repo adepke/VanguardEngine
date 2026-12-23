@@ -3,7 +3,7 @@
 #include "RootSignature.hlsli"
 #include "Camera.hlsli"
 
-// Texture format is: (visibility, viewSpaceZ)
+// Texture format is: (visibility, viewSpaceZ). Z is in kilometers, since meters would overflow 16-bit floats past 65km.
 // #TODO: Camera-only reprojection ghosts on moving objects. Eventually support motion vectors.
 
 struct BindData
@@ -50,7 +50,7 @@ void Main(uint3 dispatchId : SV_DispatchThreadID)
 
 	const float2 uv = (dispatchId.xy + 0.5f) / bindData.outputResolution;
 	const float3 worldPosition = ReconstructWorldPosition(camera, uv, depth);
-	const float viewZ = mul(float4(worldPosition, 1.f), camera.view).z;
+	const float viewZ = mul(float4(worldPosition, 1.f), camera.view).z * 0.001f;  // Meters to kilometers.
 
 	float visibility = current.x;
 
@@ -64,7 +64,7 @@ void Main(uint3 dispatchId : SV_DispatchThreadID)
 		if (all(previousUv >= 0.f) && all(previousUv <= 1.f))
 		{
 			const float2 history = historyTexture.SampleLevel(bilinearClamp, previousUv, 0);
-			const float previousViewZ = mul(float4(worldPosition, 1.f), camera.lastFrameView).z;
+			const float previousViewZ = mul(float4(worldPosition, 1.f), camera.lastFrameView).z * 0.001f;
 
 			// Reject history on depth mismatch (disocclusion).
 			if (abs(history.y - previousViewZ) <= 0.05f * abs(previousViewZ))

@@ -15,9 +15,12 @@ uint3 ClusterIndex2Id(uint3 dimensions, uint index)
 	return uint3(index % dimensions.x, index % (dimensions.x * dimensions.y) / dimensions.x, index / (dimensions.x * dimensions.y));
 }
 
-uint3 DrawToClusterId(uint froxelSize, float logY, Camera camera, float2 positionSS, float depthViewSpace)
+uint3 DrawToClusterId(uint froxelSize, float logY, uint3 dimensions, Camera camera, float2 positionSS, float depthViewSpace)
 {
-	return uint3(positionSS.x / froxelSize, positionSS.y / froxelSize, log(-depthViewSpace / camera.nearPlane) * logY);
+	// The last slice extends to infinity, so it contains everything past the end of the grid.
+	const float slice = clamp(log(-depthViewSpace / camera.nearPlane) * logY, 0.f, dimensions.z - 1.f);
+
+	return uint3(positionSS.x / froxelSize, positionSS.y / froxelSize, slice);
 }
 
 #endif  // __CLUSTERS_HLSLI__

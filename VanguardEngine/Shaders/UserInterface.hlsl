@@ -66,7 +66,7 @@ float4 PSMain(PixelIn input) : SV_Target
 	if (data.depthLinearization)
 	{
 		StructuredBuffer<Camera> camera = ResourceDescriptorHeap[data.cameraBuffer];
-		output.xyz = 1.f - LinearizeDepth(camera[0], output.x);
+		output.xyz = 1.f - NormalizeDepth(camera[0], output.x);
 		output.w = 1.f;
 
 		// Counteract the gamma correction on depth textures during presentation.

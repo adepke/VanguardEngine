@@ -86,8 +86,7 @@ bool ComponentProperties::RenderMeshComponent(MeshComponent& component, entt::re
 
 bool ComponentProperties::RenderCameraComponent(CameraComponent& component, entt::registry& registry, entt::entity entity)
 {
-	bool changed = ImGui::DragFloat("Near plane", &component.nearPlane, 0.01f, 0.001f, component.farPlane, "%.3f");
-	changed |= ImGui::DragFloat("Far plane", &component.farPlane, 1.f, component.nearPlane, 100000.f, "%.1f");
+	bool changed = ImGui::DragFloat("Near plane", &component.nearPlane, 0.01f, 0.001f, 1000.f, "%.3f");
 
 	float fieldOfViewDegrees = component.fieldOfView * 180.f / 3.14159265359f;  // Radians to degrees.
 	if (ImGui::DragFloat("Field of view", &fieldOfViewDegrees, 0.5f, 1.f, 179.f, "%.1f"))

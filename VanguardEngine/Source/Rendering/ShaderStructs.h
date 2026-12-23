@@ -20,10 +20,10 @@ struct Camera
 	XMMATRIX lastFrameProjection;
 	XMMATRIX lastFrameInverseView;
 	XMMATRIX lastFrameInverseProjection;
-	float nearPlane;
-	float farPlane;
+	float nearPlane;  // The far plane is infinite.
 	float fieldOfView;  // Horizontal, radians.
 	float aspectRatio;
+	float padding;
 };
 
 static const uint32_t materialFlagAlphaMask = 1 << 0;

@@ -74,7 +74,7 @@ bool IsVisible(ObjectData object, Camera camera)
 	// Frustum plane inequalities:
 	// -w <= x <= w
 	// -w <= y <= w
-	// 0 <= z <= w
+	// 0 <= z <= w, where z = w is the near plane due to the inverse depth. z >= 0 is always true with an infinite far plane.
 	// #TODO: More efficient frustum culling: https://github.com/zeux/niagara/blob/master/src/shaders/drawcull.comp.glsl
 
 	float4 centerH = float4(center, 1.f);
@@ -83,8 +83,7 @@ bool IsVisible(ObjectData object, Camera camera)
 	visible = visible && dot(centerH, r3 - r0) >= -radius * length((r3 - r0).xyz);  // Right plane
 	visible = visible && dot(centerH, r3 + r1) >= -radius * length((r3 + r1).xyz);  // Bottom plane
 	visible = visible && dot(centerH, r3 - r1) >= -radius * length((r3 - r1).xyz);  // Top plane
-	visible = visible && dot(centerH, r3) >= -radius * length(r3.xyz);  // Near plane
-	visible = visible && dot(centerH, r3 - r2) >= -radius * length((r3 - r2).xyz);  // Far plane
+	visible = visible && dot(centerH, r3 - r2) >= -radius * length((r3 - r2).xyz);  // Near plane
 
 	if (visible && bindData.cullingLevel > 1)
 	{

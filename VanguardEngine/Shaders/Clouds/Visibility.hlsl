@@ -86,10 +86,9 @@ float2 RayMarch(Camera camera, float2 baseUv, float2 jitteredUv, uint width, uin
 		}
 	}
 
-	float geometryDepth = LinearizeDepth(camera, rawGeometryDepth) * camera.farPlane;
-	if (geometryDepth < camera.farPlane)
+	if (HitGeometry(rawGeometryDepth))
 	{
-		geometryDepth *= 0.001;  // Meters to kilometers.
+		const float geometryDepth = ComputeRayDistance(camera, baseUv, rawGeometryDepth) * 0.001;  // Meters to kilometers.
 		marchEnd = min(marchEnd, geometryDepth);
 	}
 

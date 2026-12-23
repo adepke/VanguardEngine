@@ -28,6 +28,19 @@ XMMATRIX CameraViewMatrix(const TransformComponent& transform)
 	return XMMatrixLookAtRH(eyePosition, eyePosition + forward, upward);
 }
 
+// Right handed perspective projection with an infinite far plane and inverse Z. Depth is exactly nearPlane / distance, so
+// it's 1 at the near plane and approaches 0 at infinity.
+XMMATRIX InfinitePerspectiveFovRH(float fieldOfViewY, float aspectRatio, float nearPlane)
+{
+	const float height = 1.f / std::tan(fieldOfViewY * 0.5f);
+
+	return XMMatrixSet(
+		height / aspectRatio, 0.f, 0.f, 0.f,
+		0.f, height, 0.f, 0.f,
+		0.f, 0.f, 0.f, -1.f,
+		0.f, 0.f, nearPlane, 0.f);
+}
+
 // Finds a camera with Control, otherwise a camera.
 entt::entity FindActiveCamera(entt::registry& registry)
 {
@@ -136,7 +149,7 @@ void CameraSystem::Update(entt::registry& registry, float deltaTime)
 	const auto viewMatrix = CameraViewMatrix(transform);
 
 	const auto aspectRatio = static_cast<float>(Renderer::Get().device->renderWidth) / static_cast<float>(Renderer::Get().device->renderHeight);
-	const auto projectionMatrix = XMMatrixPerspectiveFovRH(camera.fieldOfView / 2.f, aspectRatio, camera.farPlane, camera.nearPlane);  // Inverse Z.
+	const auto projectionMatrix = InfinitePerspectiveFovRH(camera.fieldOfView / 2.f, aspectRatio, camera.nearPlane);
 
 	// #TODO: Support multiple cameras.
 	globalLastFrameViewMatrix = globalViewMatrix;

@@ -705,10 +705,9 @@ MARCH_RESULT RayMarchClouds(Texture3D<float> baseShapeNoiseTexture, Texture3D<fl
 	rawGeometryDepth = min(rawGeometryDepth, geometryDepthTexture.Sample(linearMipPointClampMinimum, baseUv + float2(footprintOffset.x, -footprintOffset.y)));
 	rawGeometryDepth = min(rawGeometryDepth, geometryDepthTexture.Sample(linearMipPointClampMinimum, baseUv + float2(-footprintOffset.x, footprintOffset.y)));
 	rawGeometryDepth = min(rawGeometryDepth, geometryDepthTexture.Sample(linearMipPointClampMinimum, baseUv + float2(footprintOffset.x, footprintOffset.y)));
-	float geometryDepth = LinearizeDepth(camera, rawGeometryDepth) * camera.farPlane;
-	if (geometryDepth < camera.farPlane)
+	if (HitGeometry(rawGeometryDepth))
 	{
-		geometryDepth *= 0.001;  // Meters to kilometers.
+		const float geometryDepth = ComputeRayDistance(camera, baseUv, rawGeometryDepth) * 0.001;  // Meters to kilometers.
 		marchEnd = min(marchEnd, geometryDepth);
 	}
 

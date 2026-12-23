@@ -164,7 +164,7 @@ public:
 	RenderPipelineLayout& DepthEnabled(bool value, bool write = false, DepthTestFunction function = DepthTestFunction::Greater)
 	{
 		InitDefaultGraphics();
-		std::get<GraphicsDesc>(description).depthStencilDescription.DepthEnable = true;
+		std::get<GraphicsDesc>(description).depthStencilDescription.DepthEnable = value;
 		std::get<GraphicsDesc>(description).depthStencilDescription.DepthWriteMask = write ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
 		switch (function)
 		{

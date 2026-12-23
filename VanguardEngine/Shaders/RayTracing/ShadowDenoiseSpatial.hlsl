@@ -4,7 +4,7 @@
 #include "Utils/OctahedralNormals.hlsli"
 
 // Edge-aware spatial filter for ray traced shadows.
-// Texture format is: (visibility, viewSpaceZ)
+// Texture format is: (visibility, viewSpaceZ), Z is in kilometers.
 
 struct BindData
 {
@@ -59,7 +59,7 @@ void Main(uint3 dispatchId : SV_DispatchThreadID)
 			const float3 sampleNormal = DecodeNormalOctahedral(normalTexture.Load(int3(tap, 0)));
 
 			// Depth edge stopping: relative view depth difference.
-			const float depthWeight = exp(-abs(sample.y - center.y) / (0.03f * abs(center.y) + 1e-4f));
+			const float depthWeight = exp(-abs(sample.y - center.y) / (0.03f * abs(center.y) + 1e-7f));
 			// Normal edge stopping.
 			const float normalWeight = pow(saturate(dot(centerNormal, sampleNormal)), 32.f);
 

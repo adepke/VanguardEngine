@@ -65,6 +65,6 @@ void PSMain(PSInput input)
 	RWBuffer<uint> clusterVisibilityBuffer = ResourceDescriptorHeap[bindData.visibilityBuffer];
 
 	// Fully depth culled clusters will have their visibility flag set to false.
-	uint3 clusterId = DrawToClusterId(FROXEL_SIZE, bindData.logY, camera, input.positionCS.xy, input.depthVS);
+	uint3 clusterId = DrawToClusterId(FROXEL_SIZE, bindData.logY, bindData.dimensions, camera, input.positionCS.xy, input.depthVS);
 	clusterVisibilityBuffer[ClusterId2Index(bindData.dimensions, clusterId)] = true;
 }

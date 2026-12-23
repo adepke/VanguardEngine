@@ -64,10 +64,9 @@ struct TransformDirtyComponent {};
 
 struct CameraComponent
 {
-	NLOHMANN_DEFINE_TYPE_INTRUSIVE(CameraComponent, nearPlane, farPlane, fieldOfView);
+	NLOHMANN_DEFINE_TYPE_INTRUSIVE(CameraComponent, nearPlane, fieldOfView);
 
 	float nearPlane = 0.1f;
-	float farPlane = 10000.f;
 	float fieldOfView = 1.57079633f;  // 90 Degrees.
 };
 

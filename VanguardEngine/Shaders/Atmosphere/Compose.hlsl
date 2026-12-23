@@ -35,6 +35,10 @@ ConstantBuffer<BindData> bindData : register(b0);
 // transmittance, but clouds also scatter a lot of light downwards. Increase to soften the shadows.
 static const float cloudShadowMinTransmittance = 0.25f;
 
+// Geometry deeper than this below the planet surface is occluded by the planet, in kilometers. Geometry is allowed to dip
+// below the surface a bit, such as valleys below sea level, which should not be covered up.
+static const float planetOcclusionDepth = 1.f;
+
 float3 SampleCirrusClouds(Texture2D<float4> cirrusTexture, float3 planetCenter, float3 cameraPosition, float3 rayDirection, out float3 hitPosition)
 {
 	// Cirrus clouds are in the range of 15k-30k feet. So pick a nice value in the middle.
@@ -123,9 +127,9 @@ void Main(uint3 dispatchId : SV_DispatchThreadID)
 	
 	float2 uv = (dispatchId.xy + 0.5.xx) / float2(width, height);
 	
-	float geometryDepth = geometryDepthTexture[dispatchId.xy];
-	geometryDepth = LinearizeDepth(camera, geometryDepth);
-	geometryDepth *= camera.farPlane;
+	const float rawGeometryDepth = geometryDepthTexture[dispatchId.xy];
+	bool hitSurface = HitGeometry(rawGeometryDepth);
+	const float geometryDepth = hitSurface ? ComputeRayDistance(camera, uv, rawGeometryDepth) : 0.f;
 	float cloudsDepth = cloudsDepthTexture.Sample(bilinearClamp, uv) * 1000.f;  // Kilometers to meters.
 
 	float3 sunDirection = float3(sin(bindData.solarZenithAngle), 0.f, cos(bindData.solarZenithAngle));
@@ -164,12 +168,24 @@ void Main(uint3 dispatchId : SV_DispatchThreadID)
 	// line in a single LUT half. See Atmosphere.hlsli::GetSkyRadianceToPoint.
 	bool lastDepthIsGround = false;
 
-	bool hitSurface = geometryDepth < camera.farPlane;
+	float2 planetIntersect;
+	const bool hitPlanet = RaySphereIntersectionPrecise(cameraPosition, rayDirection, planetCenter, -planetCenter.z, planetIntersect) && planetIntersect.x > 0.f;
+
+	// The planet isn't in the depth buffer, and there's no far plane to clip geometry that's on the other side of it.
+	if (hitSurface && hitPlanet && planetIntersect.x < geometryDepth * 0.001)
+	{
+		const float3 geometryPosition = cameraPosition + rayDirection * (geometryDepth * 0.001);
+		const float altitude = length(geometryPosition - planetCenter) + planetCenter.z;
+		hitSurface = altitude > -planetOcclusionDepth;
+	}
+
 	if (hitSurface)
 	{
 		// Hit solid geometry, the direct lighting is already done in the forward pass.
 
-		float depth = geometryDepth * 0.001;  // Meters to kilometers.
+		// Atmosphere space can't represent distances much smaller than a meter, since it's relative to the planet center. Without
+		// a minimum depth, the aerial perspective equation is NaN for geometry right in front of the camera.
+		float depth = max(geometryDepth, 1.f) * 0.001;  // Meters to kilometers.
 		lastDepth = depth;
 		lastDepthIsGround = false;  // Can't hit planet surface if a mesh is in front.
 
@@ -185,8 +201,7 @@ void Main(uint3 dispatchId : SV_DispatchThreadID)
 	{
 		// Didn't hit any geometry, but could've hit the planet surface.
 
-		float2 planetIntersect;
-		if (RaySphereIntersectionPrecise(cameraPosition, rayDirection, planetCenter, -planetCenter.z, planetIntersect) && planetIntersect.x > 0.f)
+		if (hitPlanet)
 		{
 			// Hit the planet, compute the sun and sky light reflecting off, with the aerial perspective to that point.
 

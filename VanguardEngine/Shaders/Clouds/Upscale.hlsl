@@ -106,9 +106,10 @@ void Main(uint3 dispatchId : SV_DispatchThreadID)
 	}
 	
 	// Occlusion detection against geometry.
-	float geometryDepth = geometryDepthTexture.Sample(bilinearClamp, newUv);
-	geometryDepth = LinearizeDepth(camera, geometryDepth) * camera.farPlane;
-	if (geometryDepth < camera.farPlane && newDepth < 100000.f)
+	const float rawGeometryDepth = geometryDepthTexture.Sample(bilinearClamp, newUv);
+	const bool hitGeometry = HitGeometry(rawGeometryDepth);
+	const float geometryDepth = hitGeometry ? ComputeRayDistance(camera, newUv, rawGeometryDepth) : 0.f;
+	if (hitGeometry && newDepth < 100000.f)
 	{
 		// Kilometers to meters.
 		if (geometryDepth < newDepth * 1000.f)
@@ -172,7 +173,7 @@ void Main(uint3 dispatchId : SV_DispatchThreadID)
 	{
 		visibilityDepth = newCentroid;
 	}
-	else if (geometryDepth < camera.farPlane)
+	else if (hitGeometry)
 	{
 		visibilityDepth = min(geometryDepth * 0.001f, visibilityMarchMax);  // Meters to kilometers.
 	}

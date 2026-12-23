@@ -29,20 +29,20 @@ void Main(uint3 dispatchId : SV_DispatchThreadID)
 
 	uint3 clusterId = ClusterIndex2Id(bindData.gridDimensions, dispatchId.x);
 	
-	float3 topLeft = ClipToViewSpace(camera, UvToClipSpace((clusterId.xy * FROXEL_SIZE) / (float2)bindData.resolution)).xyz;
-	float3 bottomRight = ClipToViewSpace(camera, UvToClipSpace(((clusterId.xy + 1) * FROXEL_SIZE) / (float2)bindData.resolution)).xyz;
-	
-	Plane near = { 0.f, 0.f, 1.f, -camera.nearPlane * pow(abs(bindData.nearK), clusterId.z) };
-	Plane far = { 0.f, 0.f, 1.f, -camera.nearPlane * pow(abs(bindData.nearK), clusterId.z + 1) };
-	
-	float3 origin = float3(0.f, 0.f, 0.f);
-	
-	float3 minNear, maxNear;
-	float3 minFar, maxFar;
-	LinePlaneIntersection(origin, topLeft, near, minNear);
-	LinePlaneIntersection(origin, bottomRight, near, maxNear);
-	LinePlaneIntersection(origin, topLeft, far, minFar);
-	LinePlaneIntersection(origin, bottomRight, far, maxFar);
+	float3 topLeft = ComputeViewSpaceRay(camera, (clusterId.xy * FROXEL_SIZE) / (float2)bindData.resolution);
+	float3 bottomRight = ComputeViewSpaceRay(camera, ((clusterId.xy + 1) * FROXEL_SIZE) / (float2)bindData.resolution);
+
+	// The last slice extends to infinity. Use a very large distance instead of an actual infinity, which would turn into
+	// NaN bounds for rays aligned with an axis.
+	const bool lastSlice = clusterId.z + 1 == (uint)bindData.gridDimensions.z;
+	const float near = camera.nearPlane * pow(abs(bindData.nearK), clusterId.z);
+	const float far = lastSlice ? 1e9f : camera.nearPlane * pow(abs(bindData.nearK), clusterId.z + 1);
+
+	// The rays have a unit length along the forward axis, so scaling by the distance lands on the slice plane.
+	float3 minNear = topLeft * near;
+	float3 maxNear = bottomRight * near;
+	float3 minFar = topLeft * far;
+	float3 maxFar = bottomRight * far;
 	
 	float3 minBound = min(minNear, min(maxNear, min(minFar, maxFar)));
 	float3 maxBound = max(minNear, max(maxNear, max(minFar, maxFar)));
