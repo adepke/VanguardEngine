@@ -234,7 +234,7 @@ project "Engine"
 
 	libdirs {}
 
-	links { "d3d12", "dxgi", "xinput", "Shcore" }
+	links { "d3d12", "dxgi", "xinput", "Shcore", "dbghelp" }
 
 	-- Specific Links
 
