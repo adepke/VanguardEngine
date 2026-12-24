@@ -86,7 +86,8 @@ void PrefilterMain(uint3 dispatchId : SV_DispatchThreadID)
 		groupMask |= groupMask << maskShift;
 		if ((xyIndex & groupMask) == 0)
 		{
-			const float roughness = (float)i / (PREFILTER_LEVELS - 1.f);
+			const float roughness = (float)i / (PREFILTER_LEVELS - 1.f);  // Perceptual.
+			const float alpha = roughness * roughness;
 		
 			uint2 pixel = dispatchId.xy / pow(2, i);
 			float2 uv = (pixel + 0.5f) / width;
@@ -113,7 +114,7 @@ void PrefilterMain(uint3 dispatchId : SV_DispatchThreadID)
 					// Reduce aliasing artifacts from the predictible sequence. Can also jitter the sequence to improve visual fidelity.
 					// See: https://chetanjags.wordpress.com/2015/08/26/image-based-lighting/
 			
-					float D = TrowbridgeReitzGGX(normal, halfway, roughness);
+					float D = TrowbridgeReitzGGX(normal, halfway, alpha);
 					float normalDotHalfway = saturate(dot(normal, halfway));
 					float halfwayDotView = saturate(dot(halfway, view));
 					float pdf = D * normalDotHalfway / (4.f * halfwayDotView) + 0.0001f;
@@ -140,7 +141,8 @@ void BRDFMain(uint3 dispatchId : SV_DispatchThreadID)
 	
 	float2 uv = (dispatchId.xy + 0.5f) / float2(width, height);
 	float normalDotView = uv.x;
-	float roughness = 1.f - uv.y;
+	float roughness = 1.f - uv.y;  // Perceptual.
+	float alpha = roughness * roughness;
 	
 	float3 view = float3(sqrt(1.f - normalDotView * normalDotView), 0.f, normalDotView);
 	float3 normal = float3(0.f, 0.f, 1.f);
@@ -159,7 +161,7 @@ void BRDFMain(uint3 dispatchId : SV_DispatchThreadID)
 		float viewDotHalfway = saturate(dot(view, halfway));
 		if (normalDotLight > 0.f)
 		{
-			float g = SmithGeometry(normal, view, light, ComputeGeometryConstant(LightingType::IBL, roughness));
+			float g = SmithGeometry(normal, view, light, ComputeGeometryConstant(LightingType::IBL, alpha));
 			float gVis = (g * viewDotHalfway) / (normalDotHalfway * normalDotView);
 			float fresnel = FresnelSchlick(viewDotHalfway, 0.f).x;
 			

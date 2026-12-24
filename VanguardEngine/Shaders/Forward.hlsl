@@ -197,7 +197,7 @@ float4 PSMain(PixelIn input, bool frontFace : SV_IsFrontFace) : SV_Target
 	Material materialSample;
 	materialSample.baseColor = baseColor;
 	materialSample.metalness = metallicRoughness.r;
-	materialSample.roughness = metallicRoughness.g * metallicRoughness.g;  // Perceptually linear roughness remapping, from observations by Disney.
+	materialSample.roughness = metallicRoughness.g * metallicRoughness.g;  // Alpha. Perceptually linear roughness remapping, from observations by Disney.
 	materialSample.normal = normal;
 	materialSample.occlusion = ambientOcclusion;
 	materialSample.emissive = emissive;
@@ -255,7 +255,7 @@ float4 PSMain(PixelIn input, bool frontFace : SV_IsFrontFace) : SV_Target
 	TextureCube<float4> prefilterMap = ResourceDescriptorHeap[bindData.iblData.prefilterTexture];
 	Texture2D<float4> brdfMap = ResourceDescriptorHeap[bindData.iblData.brdfTexture];
 	output.rgb += ComputeIBLSpecular(normalDirection, viewDirection, materialSample, bindData.iblData.prefilterLevels,
-		prefilterMap, brdfMap, anisotropicWrap);
+		prefilterMap, brdfMap, bilinearClamp);
 	
 	output.rgb += materialSample.emissive;
 

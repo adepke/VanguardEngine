@@ -25,10 +25,36 @@ void Mipmapper::Generate2D(RenderDevice& device, CommandList& list, TextureHandl
 {
 	const auto layers = component.description.depth;
 	const auto mipLevels = component.allocation->GetResource()->GetDesc().MipLevels;
-	const auto mipDispatches = static_cast<uint32_t>(std::ceil(mipLevels / 4.f));
+	const auto mipDispatches = static_cast<uint32_t>(std::ceil((mipLevels - 1) / 4.f));  // The base mip isn't generated.
 
-	std::vector<DescriptorHandle> uavDescriptors;
-	uavDescriptors.reserve(layers * (mipLevels - 1));
+	std::vector<DescriptorHandle> frameDescriptors;
+	frameDescriptors.reserve(layers * (mipLevels - 1) + 1);
+
+	auto inputTextureIndex = component.SRV->bindlessIndex;
+
+	// The default SRV of a 6 layer texture is a cube view, but the shader always reads arrays as a Texture2DArray. Mismatched
+	// view dimensions read back as black, so create a matching view.
+	if (layers > 1 && component.description.array)
+	{
+		auto descriptor = device.AllocateDescriptor(DescriptorType::Default);
+
+		D3D12_SHADER_RESOURCE_VIEW_DESC viewDesc{};
+		viewDesc.Format = component.description.format;
+		viewDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+		viewDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+		viewDesc.Texture2DArray.MostDetailedMip = 0;
+		viewDesc.Texture2DArray.MipLevels = -1;
+		viewDesc.Texture2DArray.FirstArraySlice = 0;
+		viewDesc.Texture2DArray.ArraySize = layers;
+		viewDesc.Texture2DArray.PlaneSlice = 0;
+		viewDesc.Texture2DArray.ResourceMinLODClamp = 0.f;
+
+		device.Native()->CreateShaderResourceView(component.allocation->GetResource(), &viewDesc, descriptor);
+
+		inputTextureIndex = descriptor.bindlessIndex;
+
+		frameDescriptors.emplace_back(std::move(descriptor));
+	}
 
 	for (int i = 0; i < layers; ++i)
 	{
@@ -55,7 +81,7 @@ void Mipmapper::Generate2D(RenderDevice& device, CommandList& list, TextureHandl
 			bindData.mipCount = std::min(mipLevels - bindData.mipBase - 1, 4u);  // How many mips to generate (0, 4].
 			bindData.sRGB = IsResourceFormatSRGB(component.description.format);
 			bindData.texelSize = { 2.f / baseMipWidth, 2.f / baseMipHeight };
-			bindData.inputTextureIndex = component.SRV->bindlessIndex;
+			bindData.inputTextureIndex = inputTextureIndex;
 			bindData.resourceType = layers > 1 ? (component.description.array ? 1 : 2) : 0;
 			bindData.layer = i;
 
@@ -97,7 +123,7 @@ void Mipmapper::Generate2D(RenderDevice& device, CommandList& list, TextureHandl
 
 				bindData.outputTextureIndices[k] = descriptor.bindlessIndex;
 
-				uavDescriptors.emplace_back(std::move(descriptor));
+				frameDescriptors.emplace_back(std::move(descriptor));
 			}
 
 			list.BindDescriptorAllocator(device.GetDescriptorAllocator());
@@ -111,7 +137,7 @@ void Mipmapper::Generate2D(RenderDevice& device, CommandList& list, TextureHandl
 		}
 	}
 
-	for (auto&& descriptor : uavDescriptors)
+	for (auto&& descriptor : frameDescriptors)
 	{
 		device.GetResourceManager().AddFrameDescriptor(device.GetFrameIndex(), std::move(descriptor));
 	}

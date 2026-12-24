@@ -611,6 +611,9 @@ MARCH_RESULT RayMarchInternal(Texture3D<float> baseShapeNoiseTexture, Texture3D<
 		}
 
 		// Fully opaque sample, any additional steps won't contribute any visual difference, so early out.
+		// #TODO: I don't think this is actually correct. This is from a Nubis presentation, but realistically we can
+		// have a fully opaque ray that *does* provide real visual difference, due to in-scattered light. Think about
+		// how to solve this without giving up the necessary early-out.
 		if (transmittance < 0.01f)
 			break;
 	}

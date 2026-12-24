@@ -22,12 +22,12 @@ float2 HammersleySet(uint i, uint n)
 	return float2((float)i / (float)n, VanDerCorputSequence(i));
 }
 
-// Sequence must be from a low-discrepancy set.
-float3 ImportanceSampledGGX(float2 sequence, float3 normal, float roughness)
+// Sequence must be from a low-discrepancy set. Note this takes perceptual roughness, unlike the BRDF functions.
+float3 ImportanceSampledGGX(float2 sequence, float3 normal, float perceptualRoughness)
 {
-	float roughness2 = roughness * roughness;
+	float alpha = perceptualRoughness * perceptualRoughness;
 	float theta = 2.f * pi * sequence.x;
-	float cosPhi = sqrt((1.f - sequence.y) / (1.f + (roughness2 * roughness2 - 1.f) * sequence.y));
+	float cosPhi = sqrt((1.f - sequence.y) / (1.f + (alpha * alpha - 1.f) * sequence.y));
 	float sinPhi = sqrt(1.f - cosPhi * cosPhi);
 	
 	float3 tangentSpace = float3(sinPhi * cos(theta), sinPhi * sin(theta), cosPhi);

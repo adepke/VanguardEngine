@@ -137,7 +137,7 @@ AccelerationStructureResources AccelerationStructures::Render(RenderGraph& graph
 {
 	VGScopedCPUStat("Acceleration Structures");
 
-	if (CvarGet("rayTracingEnabled", int) == 0)
+	if (*CvarGet("rayTracingEnabled", int) == 0)
 	{
 		return {};
 	}

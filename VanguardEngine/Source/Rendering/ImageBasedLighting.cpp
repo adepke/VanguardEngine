@@ -161,7 +161,7 @@ IBLResources ImageBasedLighting::UpdateLuts(RenderGraph& graph, RenderResource l
 
 		list.BindConstants("bindData", bindData);
 
-		list.Dispatch(prefilterTextureSize / 8, prefilterTextureSize / 8, 6);
+		list.Dispatch(prefilterTextureSize / 8, prefilterTextureSize / 8, 1);
 	});
 
 	return { irradianceTag, prefilterTag, brdfTag };

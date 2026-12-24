@@ -25,14 +25,16 @@ float3 ComputeIBLDiffuse(float3 normalDirection, float3 viewDirection, Material 
 float3 ComputeIBLSpecular(float3 normalDirection, float3 viewDirection, Material material, uint prefilterLevels, TextureCube prefilterLut, Texture2D brdfLut, SamplerState lutSampler)
 {
 	float3 reflectionDirection = reflect(-viewDirection, normalDirection);
+	// The prefilter mips and BRDF LUT are both parameterized by perceptual roughness, but the material stores alpha.
+	float perceptualRoughness = sqrt(saturate(material.roughness));
 	// Note that prefilterLevels is most likely smaller than the mip levels of the prefilter map. This reduces glowing rim artifacts on
 	// highly rough metals due to losing too much data in the prefilter map.
-	float3 prefilterSample = prefilterLut.SampleLevel(lutSampler, reflectionDirection, material.roughness * (prefilterLevels - 1.f)).rgb;
-	float2 brdf = brdfLut.Sample(lutSampler, float2(saturate(dot(normalDirection, viewDirection)), 1.f - material.roughness)).xy;
+	float3 prefilterSample = prefilterLut.SampleLevel(lutSampler, reflectionDirection, perceptualRoughness * (prefilterLevels - 1.f)).rgb;
+	float2 brdf = brdfLut.Sample(lutSampler, float2(saturate(dot(normalDirection, viewDirection)), 1.f - perceptualRoughness)).xy;
 
 	float3 fNaught = lerp(0.04.xxx, material.baseColor.rgb, material.metalness);
-	float3 fresnel = FresnelSchlick(saturate(dot(normalDirection, viewDirection)), fNaught, material.roughness);
-	float3 specular = prefilterSample * (fresnel * brdf.x + brdf.y);
+	// Fresnel is already integrated into the LUT, as a scale and bias to F0.
+	float3 specular = prefilterSample * (fNaught * brdf.x + brdf.y);
 
 	return specular * material.occlusion;
 }

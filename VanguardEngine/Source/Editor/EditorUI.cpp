@@ -1170,9 +1170,11 @@ void EditorUI::DrawSelectionGizmo(entt::registry& registry)
 
 	// ImGuizmo unprojects points on the far plane, which isn't possible when it's infinitely far away. Give it an equivalent
 	// projection with a finite far plane instead. This only affects depth, so the gizmo still lines up with the scene.
-	constexpr float gizmoFarPlane = 10000.f;
-	const float nearPlane = projection._43;  // See InfinitePerspectiveFovRH.
-	projection._33 = nearPlane / (gizmoFarPlane - nearPlane);
+	// The planes scale with the distance to the entity, otherwise ImGuizmo hides the gizmo as it approaches the far plane.
+	const float gizmoDistance = std::max(eyeDistance, 0.1f);
+	const float gizmoNearPlane = gizmoDistance * 0.1f;
+	const float gizmoFarPlane = gizmoDistance * 10.f;
+	projection._33 = gizmoNearPlane / (gizmoFarPlane - gizmoNearPlane);
 	projection._43 = gizmoFarPlane * projection._33;
 
 	const auto op = static_cast<ImGuizmo::OPERATION>(gizmoOperation);

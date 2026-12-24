@@ -5,6 +5,15 @@
 
 #include "Constants.hlsli"
 
+// Roughness conventions:
+// - Perceptual roughness is what's authored in materials.
+// - Alpha is the GGX width, alpha = perceptual roughness ^ 2 (Disney remapping). Material::roughness stores this.
+// All functions in this file expect alpha. The IBL LUTs are indexed by perceptual roughness.
+
+// Smallest alpha used for analytic lights, equal to a perceptual roughness of 0.089. A perfectly smooth surface has an
+// infinitely bright and small highlight. This keeps the peak within the range of the 16-bit float HDR target.
+static const float minimumAlpha = 0.089 * 0.089;
+
 // Renormalized Disney/Burley diffuse from Frostbite. Energy-conserving.
 // See: https://media.contentapi.ea.com/content/dam/eacom/frostbite/files/s2014-pbs-frostbite-slides.pdf
 float3 DisneyDiffuse(float3 baseColor, float3 normal, float3 view, float3 light, float3 halfway, float roughness)
@@ -25,14 +34,15 @@ float3 DisneyDiffuse(float3 baseColor, float3 normal, float3 view, float3 light,
 }
 
 // Normal distribution function.
-float TrowbridgeReitzGGX(float3 normal, float3 halfway, float roughness)
+float TrowbridgeReitzGGX(float3 normal, float3 halfway, float alpha)
 {
-	const float roughness2 = roughness * roughness;
+	alpha = max(alpha, minimumAlpha);  // Prevents division by 0.
+	const float alpha2 = alpha * alpha;
 	const float normalDotHalfway = saturate(dot(normal, halfway));
 	const float normalDotHalfway2 = normalDotHalfway * normalDotHalfway;
-	const float denominator = normalDotHalfway2 * (roughness2 - 1.0) + 1.0 + 0.001;  // Prevent division by 0.
+	const float denominator = normalDotHalfway2 * (alpha2 - 1.0) + 1.0;
 
-	return roughness2 / (pi * denominator * denominator);
+	return alpha2 / (pi * denominator * denominator);
 }
 
 // Fresnel approximation function.
@@ -53,10 +63,9 @@ enum class LightingType
 	IBL
 };
 
-float ComputeGeometryConstant(LightingType type, float roughness)
+float ComputeGeometryConstant(LightingType type, float alpha)
 {
-	// Note roughness here is the squared perceptual roughness.
-	const float alpha = saturate(roughness);
+	alpha = saturate(alpha);
 	switch (type)
 	{
 		case LightingType::Direct:
