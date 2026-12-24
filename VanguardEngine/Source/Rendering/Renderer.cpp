@@ -599,29 +599,15 @@ void Renderer::Render(entt::registry& registry)
 
 	const auto asResources = accelerationStructures.Render(graph, registry, *meshFactory, meshResources.positionTag);
 	std::optional<RenderResource> sunShadowTag;
-	if (*CvarGet("rayTracingEnabled", int) != 0 && *CvarGet("rtShadowsEnabled", int) != 0)
+	const bool hasSun = registry.valid(atmosphere.sunLight) && registry.all_of<LightComponent>(atmosphere.sunLight);
+	if (hasSun && *CvarGet("rayTracingEnabled", int) != 0 && *CvarGet("rtShadowsEnabled", int) != 0)
 	{
-		// #TODO: lots of different and inconsistent ways of dealing with the sun, and if there's no sun. Fix this.
-		XMFLOAT3 sunDirection;
-		bool foundSun = false;
-		registry.view<const TransformComponent, const LightComponent>().each([&](auto entity, const auto& transform, const auto& light)
-		{
-			if (!foundSun && light.type == LightType::Directional)
-			{
-				const auto direction = XMVector3Rotate(XMVectorSet(1.f, 0.f, 0.f, 0.f), XMQuaternionRotationRollPitchYaw(transform.rotation.x, transform.rotation.y, -transform.rotation.z));
-				XMStoreFloat3(&sunDirection, XMVectorNegate(direction));  // Direction towards the sun.
-				foundSun = true;
-			}
-		});
-
-		if (foundSun)
-		{
-			sunShadowTag = rayTracedShadows.Render(graph, asResources.tlasTag, depthStencilTag, geometricNormalsTag, cameraBufferTag, sunDirection, appFrame);
-		}
+		sunShadowTag = rayTracedShadows.Render(graph, asResources.tlasTag, depthStencilTag, geometricNormalsTag, cameraBufferTag,
+			atmosphere.GetSunDirection(registry), appFrame);
 	}
 	
 	// #TODO: Don't have this here.
-	const auto atmosphereResources = atmosphere.ImportResources(graph);
+	const auto atmosphereResources = atmosphere.RenderSkyLuts(graph, cameraBufferTag, registry);
 	const auto [luminanceTexture, atmosphereIrradiance] = atmosphere.RenderEnvironmentMap(graph, atmosphereResources, cameraBufferTag, registry);
 
 	// #TODO: Don't have this here.
@@ -629,7 +615,7 @@ void Renderer::Render(entt::registry& registry)
 
 	// #TODO: Don't have this here.
 	// Note clouds must run before IBL since it contributes to the luminance cube.
-	const auto cloudResources = clouds.Render(graph, registry, atmosphere, cameraBufferTag, depthStencilTag, atmosphereIrradiance, luminanceTexture, asResources);
+	const auto cloudResources = clouds.Render(graph, registry, atmosphere, cameraBufferTag, depthStencilTag, atmosphereIrradiance, luminanceTexture);
 
 	// After all environment map contributions are done, build the mip chain and prepare for IBL convolution.
 	atmosphere.GenerateLuminanceMips(graph, luminanceTexture);
@@ -674,14 +660,9 @@ void Renderer::Render(entt::registry& registry)
 	forwardPass.Bind([&](CommandList& list, RenderPassResources& resources)
 	{
 		ClusterData clusterData;
-		auto& gridInfo = clusteredCulling.GetGridInfo();
+		clusterData.grid = clusteredCulling.GetGrid();
 		clusterData.lightListBuffer = resources.Get(clusterResources.lightList);
 		clusterData.lightInfoBuffer = resources.Get(clusterResources.lightInfo);
-		clusterData.froxelSize = *CvarGet("clusteredFroxelSize", int);
-		clusterData.dimensions[0] = gridInfo.x;
-		clusterData.dimensions[1] = gridInfo.y;
-		clusterData.dimensions[2] = gridInfo.z;
-		clusterData.logY = 1.f / std::log(gridInfo.depthFactor);
 
 		IblData iblData;
 		iblData.irradianceTexture = resources.Get(iblResources.irradianceTag);
@@ -736,7 +717,7 @@ void Renderer::Render(entt::registry& registry)
 	});
 
 	// #TODO: Don't have this here.
-	atmosphere.Render(graph, atmosphereResources, cloudResources, cameraBufferTag, depthStencilTag, outputHDRTag, registry);
+	atmosphere.Render(graph, atmosphereResources, cloudResources, cameraBufferTag, depthStencilTag, outputHDRTag, asResources, registry);
 
 	// #TODO: Don't have this here.
 	bloom.Render(graph, outputHDRTag);

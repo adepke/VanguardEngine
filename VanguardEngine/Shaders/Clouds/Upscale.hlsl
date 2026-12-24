@@ -3,7 +3,6 @@
 #include "RootSignature.hlsli"
 #include "Camera.hlsli"
 #include "Reprojection.hlsli"
-#include "Volumetrics/VisibilityMoments.hlsli"
 
 struct BindData
 {
@@ -13,13 +12,10 @@ struct BindData
 	uint geometryDepthTexture;
 	uint newScatteringTransmittanceTexture;
 	uint newDepthTexture;
-	uint newVisibilityTexture;
 	uint oldScatteringTransmittanceTexture;
 	uint oldDepthTexture;
-	uint oldVisibilityTexture;
 	uint outputScatteringTransmittanceTexture;
 	uint outputDepthTexture;
-	uint outputVisibilityTexture;
 };
 
 ConstantBuffer<BindData> bindData : register(b0);
@@ -54,15 +50,12 @@ void Main(uint3 dispatchId : SV_DispatchThreadID)
 	// Low resolution renders from the current frame.
 	Texture2D<float4> newScatTransTexture = ResourceDescriptorHeap[bindData.newScatteringTransmittanceTexture];
 	Texture2D<float> newDepthTexture = ResourceDescriptorHeap[bindData.newDepthTexture];
-	Texture2D<float2> newVisibilityTexture = ResourceDescriptorHeap[bindData.newVisibilityTexture];
 	// Upscaled renders from previous frames.
 	Texture2D<float4> oldScatTransTexture = ResourceDescriptorHeap[bindData.oldScatteringTransmittanceTexture];
 	Texture2D<float> oldDepthTexture = ResourceDescriptorHeap[bindData.oldDepthTexture];
-	Texture2D<float2> oldVisibilityTexture = ResourceDescriptorHeap[bindData.oldVisibilityTexture];
 	// Upscaled outputs for the current frame.
 	RWTexture2D<float4> outputScatTransTexture = ResourceDescriptorHeap[bindData.outputScatteringTransmittanceTexture];
 	RWTexture2D<float> outputDepthTexture = ResourceDescriptorHeap[bindData.outputDepthTexture];
-	RWTexture2D<float2> outputVisibilityTexture = ResourceDescriptorHeap[bindData.outputVisibilityTexture];
 	
 	Texture2D<float> geometryDepthTexture = ResourceDescriptorHeap[bindData.geometryDepthTexture];
 	
@@ -84,14 +77,10 @@ void Main(uint3 dispatchId : SV_DispatchThreadID)
 	
 	float4 newScatTrans = newScatTransTexture[lowResSampleCoords];
 	float newDepth = newDepthTexture[lowResSampleCoords];
-	float2 newVisibility;
 	
 	// UV coordinates are centered on the middle of the pixel, not the aligned corner.
 	float2 newUv = (dispatchId.xy + 0.5.xx) / float2(width, height);
 	float2 oldUv = ReprojectUv(camera, newUv, newDepth);
-	
-	// Perform a bilinear blur while sampling the visibility texture to denoise a bit.
-	newVisibility = newVisibilityTexture.Sample(bilinearClamp, newUv);
 	
 	// With the reprojected UV coordinates, sample the last frames upscaled data.
 	float4 oldScatTrans = oldScatTransTexture.Sample(pointClamp, oldUv);
@@ -123,7 +112,6 @@ void Main(uint3 dispatchId : SV_DispatchThreadID)
 	// Assume only sampling from the current frame render.
 	float4 finalScatTrans = newScatTrans;
 	float finalDepth = newDepth;
-	float2 finalVisibility = newVisibility;
 	
 	float blendWeight = JitterAlignedPixel(newUv, uint2(width, height), bindData.timeSlice);
 
@@ -162,52 +150,6 @@ void Main(uint3 dispatchId : SV_DispatchThreadID)
 		finalDepth = lerp(newDepth, correctedDepth, blendWeight);
 	}
 	
-	// Visibility upscale is a bit different, it works in shadow moment space.
-	// Experimenting with exponential moving average to help smooth noise, instead of jitter-aligned
-	// replacement + reprojection that the clouds use.
-
-	// Representative depth of the shadow signal, for reprojection. In kilometers.
-	float visibilityDepth = visibilityMarchMax;
-	const float newCentroid = VisibilityMomentsCentroid(newVisibility);
-	if (newCentroid > 0.f)
-	{
-		visibilityDepth = newCentroid;
-	}
-	else if (hitGeometry)
-	{
-		visibilityDepth = min(geometryDepth * 0.001f, visibilityMarchMax);  // Meters to kilometers.
-	}
-
-	float2 oldUvVisibility = ReprojectUv(camera, newUv, visibilityDepth);
-
-	if (all(oldUvVisibility >= 0.f) && all(oldUvVisibility <= 1.f))
-	{
-		// Still bilinear blur. This should be correct to do since the visibility sample isn't a discrete segment.
-		float2 oldVisibility = oldVisibilityTexture.Sample(bilinearClamp, oldUvVisibility);
-
-		// Reproject the centroid from old frame to new frame.
-		const float3 rayDirection = ComputeRayDirection(camera, newUv);
-		const float3 featurePosition = camera.position.xyz + rayDirection * (visibilityDepth * 1000.f);  // Meters.
-		const float oldDistance = length(featurePosition - camera.lastFramePosition.xyz) * 0.001f;  // Kilometers.
-		oldVisibility.y *= visibilityDepth / max(oldDistance, 0.001f);
-		// The centroid cannot lie past the march cap. With m1 normalized by the cap, that bound is just m0.
-		oldVisibility.y = min(oldVisibility.y, oldVisibility.x);
-
-		// Same clamp that the clouds use, same benefits and drawbacks.
-		if (!stationaryCamera)
-		{
-			oldVisibility = NeighborhoodClampFilter(oldVisibility, newVisibilityTexture, lowResSampleCoords);
-		}
-		
-		// EMA since the visibility march is a fairly low quality march with big steps. This works
-		// better for visibility than it does for clouds since the visiblity contributes low frequency
-		// signal that the eye won't really pick up on, as opposed to the very high fidelity clouds.
-		const bool jitterAligned = blendWeight < 0.5f;
-		const float historyWeight = jitterAligned ? 0.7f : 0.95f;
-		finalVisibility = lerp(newVisibility, oldVisibility, historyWeight);
-	}
-	
 	outputScatTransTexture[dispatchId.xy] = finalScatTrans;
 	outputDepthTexture[dispatchId.xy] = finalDepth;
-	outputVisibilityTexture[dispatchId.xy] = finalVisibility;
 }

@@ -5,8 +5,7 @@
 
 struct BindData
 {
-	int3 gridDimensions;
-	float logY;
+	ClusterGrid grid;
 	uint lightInfoBuffer;
 	uint visibilityBuffer;
 };
@@ -37,9 +36,9 @@ float4 PSMain(PixelIn input) : SV_Target
 	uint maxLightCount = 0;
 	
 	// Walk through all active Z bins in this tile and determine the most filled bin.
-	for (int i = 0; i < bindData.gridDimensions.z; ++i)
+	for (uint i = 0; i < bindData.grid.dimensions.z; ++i)
 	{
-		uint clusterIndex = ClusterId2Index(bindData.gridDimensions, uint3(input.positionCS.x / FROXEL_SIZE, input.positionCS.y / FROXEL_SIZE, i));
+		uint clusterIndex = ClusterId2Index(bindData.grid.dimensions, uint3(input.positionCS.xy / bindData.grid.froxelSize, i));
 		
 		// Inactive bins are not cleared, so they will falsely contribute.
 		if (clusterVisibility[clusterIndex])

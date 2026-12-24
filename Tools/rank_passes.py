@@ -8,8 +8,8 @@ ranked table so the driver doesn't hand-write aggregation each session.
 Crucially it separates:
   * STEADY-STATE passes (run every frame, counts >= 2) -- the real optimization
     targets, ranked by mean per-frame GPU time.
-  * ONE-SHOT / startup passes (counts == 1, e.g. "Clouds Noise Pass",
-    "Atmosphere Precompute Pass") -- these dominate raw total_ns but are startup
+  * ONE-SHOT / startup passes (counts == 1, e.g. "Clouds Noise Pass")
+    -- these dominate raw total_ns but are startup
     cost, NOT per-frame cost. Listed separately and excluded from the ranking so
     you don't waste an iteration optimizing a pass that runs once at load.
 

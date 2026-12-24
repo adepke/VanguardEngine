@@ -6,6 +6,7 @@
 #include <Rendering/ResourceHandle.h>
 #include <Rendering/RenderGraphResource.h>
 #include <Rendering/RenderPipeline.h>
+#include <Rendering/ShaderStructs.h>
 
 #include <entt/entt.hpp>
 
@@ -20,14 +21,6 @@ class RenderDevice;
 class CommandList;
 class RenderGraph;
 
-struct ClusterGridInfo
-{
-	uint32_t x;
-	uint32_t y;
-	uint32_t z;
-	float depthFactor;
-};
-
 struct ClusterResources
 {
 	RenderResource lightList;
@@ -41,7 +34,7 @@ private:
 	RenderDevice* device = nullptr;
 
 	bool dirty = true;
-	ClusterGridInfo gridInfo;
+	ClusterGrid grid;
 	BufferHandle clusterBounds;
 
 #if ENABLE_EDITOR
@@ -51,7 +44,7 @@ private:
 
 	ResourcePtr<ID3D12CommandSignature> binningIndirectSignature;
 
-	ClusterGridInfo ComputeGridInfo(const entt::registry& registry) const;
+	ClusterGrid ComputeGrid(const entt::registry& registry) const;
 	// Needs to be called every time the camera resolution or FOV changes.
 	void ComputeClusterGrid(CommandList& list, const RenderPipelineLayout& boundsLayout, uint32_t cameraBuffer, uint32_t clusterBoundsBuffer) const;
 
@@ -59,7 +52,7 @@ public:
 	~ClusteredLightCulling();
 
 	void Initialize(RenderDevice* inDevice);
-	const ClusterGridInfo& GetGridInfo() const { return gridInfo; }
+	const ClusterGrid& GetGrid() const { return grid; }
 	ClusterResources Render(RenderGraph& graph, const entt::registry& registry, RenderResource cameraBuffer, RenderResource depthStencil, RenderResource lightsBuffer, RenderResource instanceBuffer, MeshResources meshResources, RenderResource meshIndirectRenderArgs);
 	RenderResource RenderDebugOverlay(RenderGraph& graph, RenderResource lightInfoBuffer, RenderResource clusterVisibilityBuffer);
 

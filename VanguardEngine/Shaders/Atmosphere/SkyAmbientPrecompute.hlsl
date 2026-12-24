@@ -1,25 +1,31 @@
 // Copyright (c) 2019-2022 Andrew Depke
 
 #include "RootSignature.hlsli"
-#include "Atmosphere/Atmosphere.hlsli"
-#include "Atmosphere/SkyAmbient.hlsli"
 #include "Camera.hlsli"
 #include "Constants.hlsli"
+#include "Atmosphere/Atmosphere.hlsli"
+#include "Atmosphere/Sky.hlsli"
+#include "Atmosphere/SkyAmbient.hlsli"
+#include "Atmosphere/Visibility.hlsli"
 
 struct BindData
 {
-	AtmosphereData atmosphere;
-	// Boundary
-	uint transmissionTexture;
-	uint scatteringTexture;
-	float solarZenithAngle;
-	uint atmosphereIrradianceBuffer;
-	// Boundary
+	float3 sunDirection;
+	float globalWeatherCoverage;
+	uint atmosphereBuffer;
 	uint cameraBuffer;
 	uint cameraIndex;
+	uint transmittanceLut;
+	uint multipleScatteringLut;
+	uint irradianceLut;
+	uint atmosphereIrradianceBuffer;
 };
 
 ConstantBuffer<BindData> bindData : register(b0);
+
+// Increasing the direction count improves the projection quality.
+static const uint directionCount = 256;
+groupshared float3 groupRadiance[directionCount];
 
 // Produces a near-uniform distribution suitable for Monte-Carlo integration of the sphere.
 // #TODO: refactor into common utils.
@@ -32,73 +38,75 @@ float3 FibonacciSphere(int i, int N)
 	return float3(cos(theta) * sinPhi, sin(theta) * sinPhi, cosPhi);
 }
 
-// Sample the sky in a uniform sphere and project into spherical-harmonics. Increasing the sample count
-// costs more sky samples, but increases projection quality.
-SH::L2_RGB ProjectSkyOntoL2(AtmosphereData atmosphere, Texture2D<float4> transmittanceLut, Texture3D<float4> scatteringLut,
-	SamplerState lutSampler, float3 probePosition, float3 sunDirection, int sampleCount)
+// Each group is one probe, the first is at the camera and the second in the cloud layer. Each thread is one direction.
+[RootSignature(RS)]
+[numthreads(directionCount, 1, 1)]
+void Main(uint3 groupId : SV_GroupID, uint threadIndex : SV_GroupIndex)
 {
-	SH::L2_RGB sh = SH::L2_RGB::Zero();
-	int usedSamples = 0;
-	for (int i = 0; i < sampleCount; ++i)
+	static const uint steps = 32;
+
+	StructuredBuffer<AtmosphereData> atmosphereBuffer = ResourceDescriptorHeap[bindData.atmosphereBuffer];
+	StructuredBuffer<Camera> cameraBuffer = ResourceDescriptorHeap[bindData.cameraBuffer];
+	Texture2D<float4> irradianceLut = ResourceDescriptorHeap[bindData.irradianceLut];
+
+	SkyMediaLuts luts;
+	luts.transmittance = ResourceDescriptorHeap[bindData.transmittanceLut];
+	luts.multipleScattering = ResourceDescriptorHeap[bindData.multipleScatteringLut];
+
+	const AtmosphereData atmosphere = atmosphereBuffer[0];
+	const float3 cameraPosition = ComputeAtmosphereCameraPosition(cameraBuffer[bindData.cameraIndex]);
+	const bool cloudProbe = groupId.x == 1;
+
+	SkyRay ray = CreateSkyRay(cameraPosition, FibonacciSphere(threadIndex, directionCount), bindData.sunDirection);
+	if (cloudProbe)
+		ray.altitude = 0.5f * (cloudLayerBottom + cloudLayerTop);  // Directly above or below the camera, so the angles are the same.
+
+	const bool hitsGround = ray.viewZenith < GetSkyHorizonZenith(ray.altitude);
+
+	float3 transmittance;
+	float3 radiance = IntegrateSkyToEdge(atmosphere, luts, ray, hitsGround, steps, transmittance);
+
+	if (hitsGround)
 	{
-		float3 dir = FibonacciSphere(i, sampleCount);
+		const float sunVisibility = GetAverageCloudTransmittance(bindData.globalWeatherCoverage);
+		const float skyVisibility = CalculateSkyVisibility(cameraPosition, bindData.globalWeatherCoverage);
+		radiance += transmittance * GetPlanetRadiance(atmosphere, luts, irradianceLut, ray, sunVisibility, skyVisibility);
+	}
 
-		// Reject samples that align with the sun, this would skew the projection, and high frequency
-		// signal does not mix well with SH. Direct sun contribution comes from a separate source instead.
-		if (dot(dir, sunDirection) > cos(sunAngularRadius))
-			continue;
-		usedSamples += 1;
+	groupRadiance[threadIndex] = radiance;
+	GroupMemoryBarrierWithGroupSync();
 
-		float3 transmittance;
-		float3 skyRadiance = GetSkyRadiance(atmosphere, transmittanceLut, scatteringLut, lutSampler,
-			probePosition, dir, 0.f, 0.f, sunDirection, transmittance);
+	if (threadIndex != 0)
+		return;
 
-		sh = sh + SH::ProjectOntoL2(dir, skyRadiance);
+	SH::L2_RGB sh = SH::L2_RGB::Zero();
+	for (uint i = 0; i < directionCount; ++i)
+	{
+		sh = sh + SH::ProjectOntoL2(FibonacciSphere(i, directionCount), groupRadiance[i]);
 	}
 
 	// Monte-Carlo normalization.
-	if (usedSamples > 0)
-	{
-		const float scale = (4.0f * pi) / (float)usedSamples;
-		sh = sh * float3(scale, scale, scale);
-	}
-	return sh;
-}
+	sh = sh * (4.f * pi / directionCount).xxx;
 
-[RootSignature(RS)]
-[numthreads(1, 1, 1)]
-void Main(uint3 dispatchId : SV_DispatchThreadID)
-{
-	StructuredBuffer<Camera> cameraBuffer = ResourceDescriptorHeap[bindData.cameraBuffer];
-	Camera camera = cameraBuffer[bindData.cameraIndex];
-
-	float3 sunDirection = float3(sin(bindData.solarZenithAngle), 0.f, cos(bindData.solarZenithAngle));
-	float3 cameraPosition = ComputeAtmosphereCameraPosition(camera);
-	float3 planetCenter = ComputeAtmospherePlanetCenter(bindData.atmosphere);
-
-	Texture2D<float4> transmittanceLut = ResourceDescriptorHeap[bindData.transmissionTexture];
-	Texture3D<float4> scatteringLut = ResourceDescriptorHeap[bindData.scatteringTexture];
-
-	// Capture direct sun radiance at the camera and in the clouds, which is not encoded in the SH probes.
-	float3 separatedSunIrradianceNearCamera = GetSeparableSunIrradiance(bindData.atmosphere, transmittanceLut, bilinearClamp,
-		cameraPosition - planetCenter, sunDirection);
-	
-	// Place the cloud probe halfway through the cloud layer. X/Y doesn't matter here.
-	float3 positionCloudLayer = float3(0.f, 0.f, cloudLayerBottom + 0.5f * (cloudLayerTop - cloudLayerBottom));
-
-	float3 separatedSunIrradianceClouds = GetSeparableSunIrradiance(bindData.atmosphere, transmittanceLut, bilinearClamp,
-		positionCloudLayer - planetCenter, sunDirection);
-
-	const int sphereSamples = 64;
-	SH::L2_RGB skyCameraSH = ProjectSkyOntoL2(bindData.atmosphere, transmittanceLut, scatteringLut, bilinearClamp,
-		cameraPosition - planetCenter, sunDirection, sphereSamples);
-	SH::L2_RGB skyCloudsSH = ProjectSkyOntoL2(bindData.atmosphere, transmittanceLut, scatteringLut, bilinearClamp,
-		positionCloudLayer - planetCenter, sunDirection, sphereSamples);
+	// Capture direct sun irradiance separately, high frequency signal does not mix well with SH. The transmittance LUT doesn't cover
+	// space, so start from where the light enters the atmosphere. If it doesn't, then nothing is absorbed.
+	SkyRay sunRay = CreateSkyRay(cameraPosition, bindData.sunDirection, bindData.sunDirection);
+	sunRay.altitude = ray.altitude;
+	float entryDistance;
+	float3 sunIrradiance = atmosphere.solarIrradiance;
+	if (EnterSky(atmosphere, sunRay, entryDistance))
+		sunIrradiance *= GetSkySunTransmittance(atmosphere, luts, sunRay.altitude, sunRay.sunZenith);
 
 	RWStructuredBuffer<float3> atmosphereIrradiance = ResourceDescriptorHeap[bindData.atmosphereIrradianceBuffer];
-	atmosphereIrradiance[kAtmosphereIrradianceSunCameraIndex] = separatedSunIrradianceNearCamera;
-	atmosphereIrradiance[kAtmosphereIrradianceSunCloudIndex] = separatedSunIrradianceClouds;
-	StoreSkySHCamera(atmosphereIrradiance, skyCameraSH);
-	StoreSkySHCloud(atmosphereIrradiance, skyCloudsSH);
-}
+	if (cloudProbe)
+	{
+		atmosphereIrradiance[kAtmosphereIrradianceSunCloudIndex] = sunIrradiance;
+		StoreSkySHCloud(atmosphereIrradiance, sh);
+	}
 
+	else
+	{
+		atmosphereIrradiance[kAtmosphereIrradianceSunCameraIndex] = sunIrradiance;
+		StoreSkySHCamera(atmosphereIrradiance, sh);
+	}
+}

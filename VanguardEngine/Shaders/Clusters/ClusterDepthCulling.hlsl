@@ -14,9 +14,8 @@ struct BindData
 	uint cameraIndex;
 	uint vertexPositionBuffer;
 	uint visibilityBuffer;
-	float logY;
-	float padding;
-	int3 dimensions;
+	float2 padding;
+	ClusterGrid grid;
 };
 
 ConstantBuffer<BindData> bindData : register(b0);
@@ -65,6 +64,6 @@ void PSMain(PSInput input)
 	RWBuffer<uint> clusterVisibilityBuffer = ResourceDescriptorHeap[bindData.visibilityBuffer];
 
 	// Fully depth culled clusters will have their visibility flag set to false.
-	uint3 clusterId = DrawToClusterId(FROXEL_SIZE, bindData.logY, bindData.dimensions, camera, input.positionCS.xy, input.depthVS);
-	clusterVisibilityBuffer[ClusterId2Index(bindData.dimensions, clusterId)] = true;
+	uint3 clusterId = DrawToClusterId(bindData.grid, camera, input.positionCS.xy, input.depthVS);
+	clusterVisibilityBuffer[ClusterId2Index(bindData.grid.dimensions, clusterId)] = true;
 }

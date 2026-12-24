@@ -8,6 +8,17 @@ float RemapRange(float value, float inMin, float inMax, float outMin, float outM
 	return outMin + (((value - inMin) / (inMax - inMin)) * (outMax - outMin));
 }
 
+// Maps [0, 1] to the centers of the first and last texel, so that filtering covers the entire range.
+float UnitRangeToTextureCoord(float x, float textureSize)
+{
+	return 0.5f / textureSize + x * (1.f - 1.f / textureSize);
+}
+
+float TextureCoordToUnitRange(float u, float textureSize)
+{
+	return (u - 0.5f / textureSize) / (1.f - 1.f / textureSize);
+}
+
 float3x3 ComputeOrthonormalBasis(float3 n)
 {
 	// Duff et al. 2017, "Building an Orthonormal Basis, Revisited".

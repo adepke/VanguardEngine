@@ -1,10 +1,11 @@
 // Copyright (c) 2019-2022 Andrew Depke
 
 #include "RootSignature.hlsli"
+#include "Clusters/Clusters.hlsli"
 
 struct BindData
 {
-	int3 gridDimensions;
+	ClusterGrid grid;
 	uint visibilityBuffer;
 	uint denseListBuffer;
 };
@@ -20,7 +21,7 @@ void Main(uint3 dispatchId : SV_DispatchThreadID)
 	Buffer<uint> clusterVisibilityBuffer = ResourceDescriptorHeap[bindData.visibilityBuffer];
 	RWStructuredBuffer<uint> denseClusterList = ResourceDescriptorHeap[bindData.denseListBuffer];
 	
-	if (dispatchId.x < bindData.gridDimensions.x * bindData.gridDimensions.y * bindData.gridDimensions.z)
+	if (dispatchId.x < bindData.grid.dimensions.x * bindData.grid.dimensions.y * bindData.grid.dimensions.z)
 	{
 		if (clusterVisibilityBuffer[dispatchId.x])
 		{

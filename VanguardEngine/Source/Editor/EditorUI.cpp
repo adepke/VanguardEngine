@@ -161,10 +161,6 @@ void EditorUI::DrawRenderOverlayTools(RenderDevice* device, const ImVec2& min, c
 		toolWindowSize = { 70, 300 };
 		position = ToolPosition::Right;
 		break;
-	case RenderOverlay::Visibility:
-		toolWindowSize = { 420, 88 };
-		position = ToolPosition::Bottom;
-		break;
 	}
 
 	const auto padding = 15.f;
@@ -237,56 +233,6 @@ void EditorUI::DrawRenderOverlayTools(RenderDevice* device, const ImVec2& min, c
 
 			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + sliderPad);
 			ImGui::VSliderInt("##HiZMipLevel", sliderSize, &hiZOverlayMip, 0, maxMip - 1);
-
-			break;
-		}
-
-		case RenderOverlay::Visibility:
-		{
-			// If light shafts aren't being rendered, warn the user that overlay is stale.
-			if (*CvarGet("atmosphereVisibility", int) == 0)
-			{
-				ImGui::TextColored({ 1.f, 0.6f, 0.2f, 1.f }, "Light shafts disabled, the visibility map is stale!");
-			}
-
-			const auto itemWidth = toolWindowSize.x - style.FramePadding.x * 2.f - 110.f;
-
-			ImGui::SetNextItemWidth(itemWidth);
-			ImGui::Combo("Mode", &visibilityOverlayMode, [](void*, int index, const char** output)
-			{
-				switch ((VisibilityOverlayMode)index)
-				{
-				case VisibilityOverlayMode::ShadowStart: *output = "Shadow segment start"; break;
-				case VisibilityOverlayMode::ShadowLength: *output = "Shadow segment length"; break;
-				case VisibilityOverlayMode::Combined: *output = "Combined"; break;
-				default: return false;
-				}
-
-				return true;
-			}, nullptr, 3);
-
-			ImGui::SetNextItemWidth(itemWidth);
-			ImGui::SliderFloat("Range", &visibilityOverlayRange, 0.1f, 50.f, "%.1f km");
-
-			const char* leftText = "0";
-			char rightText[16];
-			ImFormatString(rightText, std::size(rightText), "%.1f km", visibilityOverlayRange);
-
-			const auto leftSize = ImGui::CalcTextSize(leftText);
-			const auto rightSize = ImGui::CalcTextSize(rightText);
-
-			const auto colorScaleSize = ImVec2{ toolWindowSize.x - std::max(leftSize.x, rightSize.x) * 2.f - style.FramePadding.x * 2.f - 4.f, 14.f };
-			auto colorScalePosMin = ImGui::GetWindowPos();
-			colorScalePosMin += { (toolWindowSize.x - colorScaleSize.x) * 0.5f, ImGui::GetCursorPosY() };
-			auto* drawList = ImGui::GetWindowDrawList();
-			drawList->AddRectFilledMultiColor(colorScalePosMin, colorScalePosMin + colorScaleSize, IM_COL32(0, 255, 0, 255), IM_COL32(255, 0, 0, 255), IM_COL32(255, 0, 0, 255), IM_COL32(0, 255, 0, 255));
-
-			ImGui::SetCursorPosY(ImGui::GetCursorPosY() + colorScaleSize.y + 2.f);
-			ImGui::Text(leftText);
-
-			ImGui::SameLine();
-			ImGui::SetCursorPosX(toolWindowSize.x - rightSize.x - style.FramePadding.x);
-			ImGui::Text(rightText);
 
 			break;
 		}
@@ -2290,7 +2236,7 @@ void EditorUI::DrawAtmosphereControls(RenderDevice* device, entt::registry& regi
 
 			ImGui::Text("Atmosphere");
 			bool dirty = false;
-			static float haze = 8;
+			static float haze = 1;  // Relative to Earth.
 			static float lastHaze = -1;
 
 			ImGui::TextDisabled("Presets");
@@ -2298,10 +2244,10 @@ void EditorUI::DrawAtmosphereControls(RenderDevice* device, entt::registry& regi
 				haze = 0;
 			ImGui::SameLine();
 			if (ImGui::Button("Light haze"))
-				haze = 18;
+				haze = 20;
 			ImGui::SameLine();
 			if (ImGui::Button("Heavy haze"))
-				haze = 80;
+				haze = 100;
 
 			ImGui::DragFloat("Haze", &haze, 0.5f, 0.f, 100.f);
 
@@ -2313,15 +2259,14 @@ void EditorUI::DrawAtmosphereControls(RenderDevice* device, entt::registry& regi
 			if (dirty)
 			{
 				const auto epsilon = 0.00000001f;
-				const auto defaultMie = 0.003996f * 1.2f;
+				const auto defaultMie = 0.003996f;
 				const auto newMie = haze * defaultMie + epsilon;
 				atmosphere.model.mieScattering = { newMie, newMie, newMie };
 				atmosphere.model.mieExtinction = { 1.11f * newMie, 1.11f * newMie, 1.11f * newMie };
 			}
 
 			ImGui::TextDisabled("Model");
-			dirty |= ImGui::DragFloat("Bottom radius", &atmosphere.model.radiusBottom, 0.2f, 1.f, atmosphere.model.radiusTop, "%.3f");
-			dirty |= ImGui::DragFloat("Top radius", &atmosphere.model.radiusTop, 0.2f, atmosphere.model.radiusBottom, 10000.f, "%.3f");
+			dirty |= ImGui::DragFloat("Top radius", &atmosphere.model.radiusTop, 0.2f, 6360.f, 10000.f, "%.3f");
 			dirty |= ImGui::DragFloat3("Rayleigh scattering", (float*)&atmosphere.model.rayleighScattering, 0.001f, 0.f, 1.f, "%.6f");
 			dirty |= ImGui::DragFloat3("Mie scattering", (float*)&atmosphere.model.mieScattering, 0.001f, 0.f, 1.f, "%.6f");
 			dirty |= ImGui::DragFloat3("Mie extinction", (float*)&atmosphere.model.mieExtinction, 0.001f, 0.f, 1.f, "%.6f");
@@ -2393,12 +2338,11 @@ void EditorUI::DrawRenderVisualizer(RenderDevice* device, ClusteredLightCulling&
 				case RenderOverlay::None: *output = "None"; break;
 				case RenderOverlay::Clusters: *output = "Clusters"; break;
 				case RenderOverlay::HiZ: *output = "Hierarchical depth pyramid"; break;
-				case RenderOverlay::Visibility: *output = "Volumetric atmosphere visibility"; break;
 				default: return false;
 				}
 
 				return true;
-			}, nullptr, 4);  // Note: Make sure to update the hardcoded count when new overlays are added.
+			}, nullptr, 3);  // Note: Make sure to update the hardcoded count when new overlays are added.
 
 			ImGui::Separator();
 

@@ -97,12 +97,6 @@ void Editor::Render(RenderGraph& graph, RenderDevice& device, Renderer& renderer
 			activeOverlayTag = renderer.occlusionCulling.RenderDebugOverlay(graph, ui->hiZOverlayMip, cameraBuffer);
 			break;
 		}
-		case RenderOverlay::Visibility:
-		{
-			activeOverlayTag = renderer.atmosphere.RenderVisibilityDebugOverlay(graph, cloudResources.cloudsVisibilityMap, cameraBuffer,
-				ui->visibilityOverlayMode, ui->visibilityOverlayRange);
-			break;
-		}
 		default:
 		{
 			VGAssert(false, "Render overlay missing tag and view.");

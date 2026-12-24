@@ -7,6 +7,13 @@
 #include "Constants.hlsli"
 #include "Clouds/ShadowMap.hlsli"
 
+// Fit to the average transmittance of the cloud layer, for when there's no shadow map to sample. Coverage is a noise
+// threshold and not the fraction of the sky covered by clouds, so it can't be used directly.
+float GetAverageCloudTransmittance(float globalWeatherCoverage)
+{
+	return 1.f - smoothstep(0.35f, 0.85f, globalWeatherCoverage);
+}
+
 // Transmittance through the clouds towards the sun. Position must be in atmosphere space. Doesn't consider geometry, that's
 // covered by ray traced shadows. The shadow map is 0 when it's disabled, or if the sun is below the horizon.
 float CalculateSunVisibility(float3 position, float globalWeatherCoverage, uint cloudShadowMap, uint cloudShadowCascadeBuffer, out uint finestCascade)
@@ -15,14 +22,15 @@ float CalculateSunVisibility(float3 position, float globalWeatherCoverage, uint 
 	if (cloudShadowMap == 0)
 		return 1.f;
 
+	// Nothing to cast shadows above the clouds. The average transmittance below doesn't consider the altitude.
+	if (length(position - planetCenter) >= -planetCenter.z + cloudLayerTop)
+		return 1.f;
+
 	Texture2DArray<float3> shadowMap = ResourceDescriptorHeap[cloudShadowMap];
 	StructuredBuffer<CloudShadowCascade> cascades = ResourceDescriptorHeap[cloudShadowCascadeBuffer];
 
-	// Fit to the average transmittance of the cloud layer, for positions outside of the shadow map. Coverage is a noise
-	// threshold and not the fraction of the sky covered by clouds, so it can't be used directly.
-	const float averageTransmittance = 1.f - smoothstep(0.35f, 0.85f, globalWeatherCoverage);
-
-	return SampleCloudShadow(shadowMap, cascades, position, averageTransmittance, finestCascade);
+	// Positions outside of the shadow map use the average.
+	return SampleCloudShadow(shadowMap, cascades, position, GetAverageCloudTransmittance(globalWeatherCoverage), finestCascade);
 }
 
 float CalculateSunVisibility(float3 position, float globalWeatherCoverage, uint cloudShadowMap, uint cloudShadowCascadeBuffer)

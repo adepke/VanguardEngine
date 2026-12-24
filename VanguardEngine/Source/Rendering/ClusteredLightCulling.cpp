@@ -26,12 +26,12 @@ constexpr auto maxDivisionsZ = 280;
 // the last slice, which extends to infinity.
 constexpr float clusterGridDistance = 10000.f;
 
-ClusterGridInfo ClusteredLightCulling::ComputeGridInfo(const entt::registry& registry) const
+ClusterGrid ClusteredLightCulling::ComputeGrid(const entt::registry& registry) const
 {
 	// Make sure there's at least one camera.
 	if (registry.storage<CameraComponent>()->size() == 0)
 	{
-		return { 0, 0, 0, 0.f };
+		return {};
 	}
 
 	const auto& backBufferComponent = device->GetResourceManager().Get(device->GetBackBuffer());
@@ -47,11 +47,16 @@ ClusterGridInfo ClusteredLightCulling::ComputeGridInfo(const entt::registry& reg
 	const auto froxelSize = *CvarGet("clusteredFroxelSize", int);
 	const auto x = static_cast<uint32_t>(std::ceil(backBufferComponent.description.width / (float)froxelSize));
 	const auto y = static_cast<uint32_t>(std::ceil(backBufferComponent.description.height / (float)froxelSize));
-	const float depthFactor = 1.f + (2.f * std::tan(cameraFOV / 4.f) / (float)y);
-	const float slices = std::floor(std::log(clusterGridDistance / cameraNearPlane) / std::log(depthFactor));
+	const float depthRatio = 1.f + (2.f * std::tan(cameraFOV / 4.f) / (float)y);
+	const float slices = std::floor(std::log(clusterGridDistance / cameraNearPlane) / std::log(depthRatio));
 	const auto z = static_cast<uint32_t>(std::clamp(slices, 1.f, static_cast<float>(maxDivisionsZ)));
 
-	return { x, y, z, depthFactor };
+	return {
+		.dimensions = { x, y, z },
+		.froxelSize = static_cast<uint32_t>(froxelSize),
+		.depthRatio = depthRatio,
+		.inverseLogDepthRatio = 1.f / std::log(depthRatio)
+	};
 }
 
 void ClusteredLightCulling::ComputeClusterGrid(CommandList& list, const RenderPipelineLayout& boundsLayout, uint32_t cameraBuffer, uint32_t clusterBoundsBuffer) const
@@ -62,10 +67,7 @@ void ClusteredLightCulling::ComputeClusterGrid(CommandList& list, const RenderPi
 
 	struct BindData
 	{
-		int32_t gridDimensionsX;
-		int32_t gridDimensionsY;
-		int32_t gridDimensionsZ;
-		float nearK;
+		ClusterGrid grid;
 		int32_t resolutionX;
 		int32_t resolutionY;
 		uint32_t cameraBuffer;
@@ -73,10 +75,7 @@ void ClusteredLightCulling::ComputeClusterGrid(CommandList& list, const RenderPi
 		uint32_t boundsBuffer;
 	} bindData;
 
-	bindData.gridDimensionsX = gridInfo.x;
-	bindData.gridDimensionsY = gridInfo.y;
-	bindData.gridDimensionsZ = gridInfo.z;
-	bindData.nearK = gridInfo.depthFactor;
+	bindData.grid = grid;
 	bindData.resolutionX = backBufferComponent.description.width;
 	bindData.resolutionY = backBufferComponent.description.height;
 	bindData.cameraBuffer = cameraBuffer;
@@ -85,7 +84,7 @@ void ClusteredLightCulling::ComputeClusterGrid(CommandList& list, const RenderPi
 
 	list.BindPipeline(boundsLayout);
 	list.BindConstants("bindData", bindData);
-	list.Dispatch(std::ceil(gridInfo.x * gridInfo.y * gridInfo.z / 64.f), 1, 1);
+	list.Dispatch(std::ceil(grid.dimensions.x * grid.dimensions.y * grid.dimensions.z / 64.f), 1, 1);
 }
 
 ClusteredLightCulling::~ClusteredLightCulling()
@@ -133,8 +132,8 @@ ClusterResources ClusteredLightCulling::Render(RenderGraph& graph, const entt::r
 {
 	VGScopedCPUStat("Clustered Light Culling");
 
-	gridInfo = ComputeGridInfo(registry);
-	if (gridInfo.x == 0 || gridInfo.y == 0 || gridInfo.z == 0)
+	grid = ComputeGrid(registry);
+	if (grid.dimensions.x == 0 || grid.dimensions.y == 0 || grid.dimensions.z == 0)
 	{
 		return {};
 	}
@@ -149,8 +148,7 @@ ClusterResources ClusteredLightCulling::Render(RenderGraph& graph, const entt::r
 		computeClusterGridPass.Bind([&, cameraBuffer, clusterBoundsTag](CommandList& list, RenderPassResources& resources)
 		{
 			const auto boundsLayout = RenderPipelineLayout{}
-				.ComputeShader({ "Clusters/ClusterBounds.hlsl", "Main" })
-				.Macro({ "FROXEL_SIZE", *CvarGet("clusteredFroxelSize", int) });
+				.ComputeShader({ "Clusters/ClusterBounds.hlsl", "Main" });
 
 			ComputeClusterGrid(list, boundsLayout, resources.Get(cameraBuffer), resources.Get(clusterBoundsTag));
 		});
@@ -170,7 +168,7 @@ ClusterResources ClusteredLightCulling::Render(RenderGraph& graph, const entt::r
 	clusterDepthCullingPass.Read(meshIndirectRenderArgs, ResourceBind::Indirect);
 	const auto clusterVisibilityTag = clusterDepthCullingPass.Create(TransientBufferDescription{
 		.updateRate = ResourceFrequency::Static,  // Must be static for UAVs.
-		.size = gridInfo.x * gridInfo.y * gridInfo.z,
+		.size = grid.dimensions.x * grid.dimensions.y * grid.dimensions.z,
 		.format = DXGI_FORMAT_R8_UINT
 	}, VGText("Cluster visibility"));
 	clusterDepthCullingPass.Write(clusterVisibilityTag, clusterVisibilityView);
@@ -180,8 +178,7 @@ ClusterResources ClusteredLightCulling::Render(RenderGraph& graph, const entt::r
 			.VertexShader({ "Clusters/ClusterDepthCulling.hlsl", "VSMain" })
 			.PixelShader({ "Clusters/ClusterDepthCulling.hlsl", "PSMain" })
 			.CullMode(D3D12_CULL_MODE_NONE)  // Transparents can't have back culling.
-			.DepthEnabled(true, false, DepthTestFunction::GreaterEqual)  // Opaque and transparents receive lighting, so they cannot be culled.
-			.Macro({ "FROXEL_SIZE", *CvarGet("clusteredFroxelSize", int) });
+			.DepthEnabled(true, false, DepthTestFunction::GreaterEqual);  // Opaque and transparents receive lighting, so they cannot be culled.
 
 		RenderUtils::Get().ClearUAV(list, resources.GetBuffer(clusterVisibilityTag), resources.Get(clusterVisibilityTag, "uav_visible"), resources.GetDescriptor(clusterVisibilityTag, "uav_nonvisible"));
 
@@ -195,19 +192,15 @@ ClusterResources ClusteredLightCulling::Render(RenderGraph& graph, const entt::r
 			uint32_t cameraIndex;
 			uint32_t vertexPositionBuffer;
 			uint32_t visibilityBuffer;
-			float logY;
-			float padding;
-			int32_t dimensions[3];
+			XMFLOAT2 padding;
+			ClusterGrid grid;
 		} bindData;
 
 		bindData.objectBuffer = resources.Get(instanceBuffer);
 		bindData.cameraBuffer = resources.Get(cameraBuffer);
 		bindData.vertexPositionBuffer = resources.Get(meshResources.positionTag);
 		bindData.visibilityBuffer = resources.Get(clusterVisibilityTag, "uav_visible");
-		bindData.dimensions[0] = gridInfo.x;
-		bindData.dimensions[1] = gridInfo.y;
-		bindData.dimensions[2] = gridInfo.z;
-		bindData.logY = 1.f / std::log(gridInfo.depthFactor);
+		bindData.grid = grid;
 
 		list.BindPipeline(depthCullLayout);
 
@@ -218,7 +211,7 @@ ClusterResources ClusteredLightCulling::Render(RenderGraph& graph, const entt::r
 	clusterCompaction.Read(clusterVisibilityTag, ResourceBind::SRV);
 	const auto denseClustersTag = clusterCompaction.Create(TransientBufferDescription{
 		.updateRate = ResourceFrequency::Static,  // UAVs.
-		.size = gridInfo.x * gridInfo.y * gridInfo.z,  // Worst case.
+		.size = grid.dimensions.x * grid.dimensions.y * grid.dimensions.z,  // Worst case.
 		.stride = sizeof(uint32_t),
 		.uavCounter = true
 	}, VGText("Compacted cluster list"));
@@ -243,22 +236,18 @@ ClusterResources ClusteredLightCulling::Render(RenderGraph& graph, const entt::r
 
 		struct BindData
 		{
-			int32_t gridDimensionsX;
-			int32_t gridDimensionsY;
-			int32_t gridDimensionsZ;
+			ClusterGrid grid;
 			uint32_t visibilityBuffer;
 			uint32_t denseListBuffer;
 		} bindData;
 
-		bindData.gridDimensionsX = gridInfo.x;
-		bindData.gridDimensionsY = gridInfo.y;
-		bindData.gridDimensionsZ = gridInfo.z;
+		bindData.grid = grid;
 		bindData.visibilityBuffer = resources.Get(clusterVisibilityTag);
 		bindData.denseListBuffer = resources.Get(denseClustersTag);
 
 		list.BindConstants("bindData", bindData);
 
-		uint32_t dispatchSize = static_cast<uint32_t>(std::ceil(gridInfo.x * gridInfo.y * gridInfo.z / 64.f));
+		uint32_t dispatchSize = static_cast<uint32_t>(std::ceil(grid.dimensions.x * grid.dimensions.y * grid.dimensions.z / 64.f));
 		list.Dispatch(dispatchSize, 1, 1);
 
 		// Ensure that the compaction has finished.
@@ -299,13 +288,13 @@ ClusterResources ClusteredLightCulling::Render(RenderGraph& graph, const entt::r
 	binningPass.Write(lightCounterTag, lightCounterView);
 	const auto lightListTag = binningPass.Create(TransientBufferDescription{
 		.updateRate = ResourceFrequency::Static,
-		.size = gridInfo.x * gridInfo.y * gridInfo.z * *CvarGet("maxLightsPerFroxel", int),
+		.size = grid.dimensions.x * grid.dimensions.y * grid.dimensions.z * *CvarGet("maxLightsPerFroxel", int),
 		.stride = sizeof(uint32_t)
 	}, VGText("Cluster binning light list"));
 	binningPass.Write(lightListTag, ResourceBind::UAV);
 	const auto lightInfoTag = binningPass.Create(TransientBufferDescription{
 		.updateRate = ResourceFrequency::Static,
-		.size = gridInfo.x * gridInfo.y * gridInfo.z,
+		.size = grid.dimensions.x * grid.dimensions.y * grid.dimensions.z,
 		.stride = sizeof(uint32_t) * 2
 	}, VGText("Cluster grid light info"));
 	binningPass.Write(lightInfoTag, lightInfoView);
@@ -377,25 +366,18 @@ RenderResource ClusteredLightCulling::RenderDebugOverlay(RenderGraph& graph, Ren
 			.VertexShader({ "Clusters/ClusterDebugOverlay.hlsl", "VSMain" })
 			.PixelShader({ "Clusters/ClusterDebugOverlay.hlsl", "PSMain" })
 			.DepthEnabled(false)
-			.Macro({ "FROXEL_SIZE", *CvarGet("clusteredFroxelSize", int) })
 			.Macro({ "MAX_LIGHTS_PER_FROXEL", *CvarGet("maxLightsPerFroxel", int) });
 
 		list.BindPipeline(debugOverlayLayout);
 
 		struct BindData
 		{
-			int32_t gridDimensionsX;
-			int32_t gridDimensionsY;
-			int32_t gridDimensionsZ;
-			float logY;
+			ClusterGrid grid;
 			uint32_t lightInfoBuffer;
 			uint32_t visibilityBuffer;
 		} bindData;
 
-		bindData.gridDimensionsX = gridInfo.x;
-		bindData.gridDimensionsY = gridInfo.y;
-		bindData.gridDimensionsZ = gridInfo.z;
-		bindData.logY = 1.f / std::log(gridInfo.depthFactor);
+		bindData.grid = grid;
 		bindData.lightInfoBuffer = resources.Get(lightInfoBuffer);
 		bindData.visibilityBuffer = resources.Get(clusterVisibilityBuffer);
 

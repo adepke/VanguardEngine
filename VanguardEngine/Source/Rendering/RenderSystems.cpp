@@ -188,5 +188,13 @@ void TimeOfDaySystem::Update(entt::registry& registry, float deltaTime)
 
 			break;
 		}
+
+		if (registry.all_of<TransformComponent>(entity))
+		{
+			registry.patch<TransformComponent>(entity, [&timeOfDay](TransformComponent& transform)
+			{
+				transform.rotation = { 0.f, timeOfDay.solarZenithAngle + std::numbers::pi_v<float> / 2.f, 0.f };
+			});
+		}
 	});
 }

@@ -14,12 +14,10 @@
 
 struct ClusterData
 {
+	ClusterGrid grid;
 	uint lightListBuffer;
 	uint lightInfoBuffer;
-	float logY;
-	int froxelSize;
-	uint3 dimensions;
-	float padding;
+	float2 padding;
 };
 
 struct IblData
@@ -209,8 +207,8 @@ float4 PSMain(PixelIn input, bool frontFace : SV_IsFrontFace) : SV_Target
 	StructuredBuffer<uint2> clusteredLightInfo = ResourceDescriptorHeap[bindData.clusterData.lightInfoBuffer];
 	StructuredBuffer<float3> atmosphereIrradiance = ResourceDescriptorHeap[bindData.atmosphereIrradianceBuffer];
 	
-	uint3 clusterId = DrawToClusterId(bindData.clusterData.froxelSize, bindData.clusterData.logY, bindData.clusterData.dimensions, camera, input.positionCS.xy, input.depthVS);
-	uint2 lightInfo = clusteredLightInfo[ClusterId2Index(bindData.clusterData.dimensions, clusterId)];
+	uint3 clusterId = DrawToClusterId(bindData.clusterData.grid, camera, input.positionCS.xy, input.depthVS);
+	uint2 lightInfo = clusteredLightInfo[ClusterId2Index(bindData.clusterData.grid.dimensions, clusterId)];
 	for (uint i = 0; i < lightInfo.y; ++i)
 	{
 		uint lightIndex = clusteredLightList[lightInfo.x + i];

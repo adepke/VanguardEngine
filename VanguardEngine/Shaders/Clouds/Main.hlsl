@@ -8,13 +8,13 @@
 
 struct BindData
 {
+	float3 sunDirection;
 	uint weatherTexture;
 	uint baseShapeNoiseTexture;
 	uint detailShapeNoiseTexture;
 	uint curlNoiseTexture;
 	uint cameraBuffer;
 	uint cameraIndex;
-	float solarZenithAngle;
 	uint timeSlice;
 	uint depthTexture;
 	uint geometryDepthTexture;
@@ -22,10 +22,9 @@ struct BindData
 	uint atmosphereIrradianceBuffer;
 	uint2 outputResolution;
 	uint2 upscaledResolution;
-	float time;
 	float2 wind;
+	float time;
 	float densityMultiplier;
-	float padding;
 };
 
 ConstantBuffer<BindData> bindData : register(b0);
@@ -64,7 +63,6 @@ float4 PSMain(PixelIn input) : SV_Target
 	// coordinates, which would be wrong then. Note that the jitter uses the upscaled resolution, not the low resolution.
 	float2 jitteredUv = JitterUv(alignedUv, bindData.upscaledResolution, bindData.timeSlice);
 	
-	float3 sunDirection = float3(sin(bindData.solarZenithAngle), 0.f, cos(bindData.solarZenithAngle));
 	float3 rayDirection = ComputeRayDirection(camera, jitteredUv);
 
 	Texture3D<float> baseShapeNoiseTexture = ResourceDescriptorHeap[bindData.baseShapeNoiseTexture];
@@ -81,15 +79,15 @@ float4 PSMain(PixelIn input) : SV_Target
 #if defined(CLOUDS_DEBUG_MARCHCOUNT)
 	int stepCount = RayMarchClouds(baseShapeNoiseTexture, detailShapeNoiseTexture, curlNoiseTexture, atmosphereIrradiance, weatherTexture,
 		geometryDepthTexture, blueNoiseTexture, camera, input.uv, jitteredUv, bindData.outputResolution, rayDirection,
-		sunDirection, bindData.wind, bindData.time, bindData.densityMultiplier, scatteredLuminance, transmittance, depth);
+		bindData.sunDirection, bindData.wind, bindData.time, bindData.densityMultiplier, scatteredLuminance, transmittance, depth);
 #elif defined(CLOUDS_DEBUG_NORMALVECTOR)
 	float3 normal = RayMarchClouds(baseShapeNoiseTexture, detailShapeNoiseTexture, curlNoiseTexture, atmosphereIrradiance, weatherTexture,
 		geometryDepthTexture, blueNoiseTexture, camera, input.uv, jitteredUv, bindData.outputResolution, rayDirection,
-		sunDirection, bindData.wind, bindData.time, bindData.densityMultiplier, scatteredLuminance, transmittance, depth);
+		bindData.sunDirection, bindData.wind, bindData.time, bindData.densityMultiplier, scatteredLuminance, transmittance, depth);
 #else
 	RayMarchClouds(baseShapeNoiseTexture, detailShapeNoiseTexture, curlNoiseTexture, atmosphereIrradiance, weatherTexture,
 		geometryDepthTexture, blueNoiseTexture, camera, input.uv, jitteredUv, bindData.outputResolution, rayDirection,
-		sunDirection, bindData.wind, bindData.time, bindData.densityMultiplier, scatteredLuminance, transmittance, depth);
+		bindData.sunDirection, bindData.wind, bindData.time, bindData.densityMultiplier, scatteredLuminance, transmittance, depth);
 #endif
 
 	RWTexture2D<float> depthTexture = ResourceDescriptorHeap[bindData.depthTexture];

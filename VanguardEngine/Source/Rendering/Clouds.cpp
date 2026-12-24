@@ -7,7 +7,6 @@
 #include <Rendering/RenderPass.h>
 #include <Rendering/RenderComponents.h>
 #include <Rendering/Atmosphere.h>
-#include <Rendering/AccelerationStructures.h>
 #include <Rendering/RenderUtils.h>
 #include <Asset/TextureLoader.h>
 #include <Core/Config.h>
@@ -67,11 +66,9 @@ void Clouds::GenerateNoise(CommandList& list, uint32_t baseShapeTexture, uint32_
 	list.Dispatch(1, 1, 1);
 }
 
-std::optional<CloudShadowResources> Clouds::RenderShadowMap(RenderGraph& graph, const entt::registry& registry, float solarZenithAngle, XMFLOAT2 wind,
+std::optional<CloudShadowResources> Clouds::RenderShadowMap(RenderGraph& graph, const entt::registry& registry, XMFLOAT3 sunDirection, XMFLOAT2 wind,
 	const RenderResource weatherTag, const RenderResource baseShapeNoiseTag)
 {
-	const XMFLOAT3 sunDirection = { std::sin(solarZenithAngle), 0.f, std::cos(solarZenithAngle) };
-
 	// No sunlight reaches the surface or clouds once the sun is a few degrees below the horizon.
 	constexpr float sunHorizonCutoff = -0.07f;
 	constexpr float cloudLayerBottom = 1.4f;  // Kilometers. Keep in sync with Constants.hlsli.
@@ -227,8 +224,6 @@ void Clouds::Initialize(RenderDevice* inDevice)
 	CvarCreate("cloudRenderScale", "Controls the render scale of the volumetric clouds", 0.25f);
 	CvarCreate("cloudDebugVisualization", "Cloud debug visualisation: 0=off, 1=transmittance, 2=march count, 3=normal vector, 4=cloud shadow map", 0);
 	CvarCreate("cloudReflectionsEnabled", "Bake clouds into the IBL luminance cube so they appear in reflections", 1);
-	CvarCreate("atmosphereVisibilityContributeGeometry", "Geometry casts volumetric light shafts. 0=off, 1=on", 1);
-	CvarCreate("atmosphereVisibilityContributeClouds", "Clouds cast volumetric light shafts, requires cloudShadowMapEnabled. 0=off, 1=on", 1);
 
 	CvarCreate("cloudShadowMapEnabled", "Clouds cast shadows on surfaces and in the atmosphere. 0=off, 1=on", 1);
 	CvarCreate("cloudShadowMapCascades", "Number of cloud shadow map cascades, from 1 to 4", 3);
@@ -327,12 +322,11 @@ void Clouds::Initialize(RenderDevice* inDevice)
 
 	lastFrameScatteringUpscaled.id = 0;
 	lastFrameDepthUpscaled.id = 0;
-	lastFrameVisibilityUpscaled.id = 0;
 }
 
 CloudResources Clouds::Render(RenderGraph& graph, entt::registry& registry, const Atmosphere& atmosphere,
 	const RenderResource cameraBuffer, const RenderResource depthStencil, const RenderResource atmosphereIrradiance,
-	const RenderResource luminanceTag, const AccelerationStructureResources& asResources)
+	const RenderResource luminanceTag)
 {
 	const auto weatherTag = graph.Import(weather);
 	const auto baseShapeNoiseTag = graph.Import(baseShapeNoise);
@@ -348,11 +342,7 @@ CloudResources Clouds::Render(RenderGraph& graph, entt::registry& registry, cons
 	});
 	const XMFLOAT2 wind = { weatherComp.windDirection.x * weatherComp.windStrength, weatherComp.windDirection.y * weatherComp.windStrength };
 
-	auto solarZenithAngle = 0.f;
-	if (registry.valid(atmosphere.sunLight))
-	{
-		solarZenithAngle = registry.get<TimeOfDayComponent>(atmosphere.sunLight).solarZenithAngle;
-	}
+	const auto sunDirection = atmosphere.GetSunDirection(registry);
 
 	if (dirty)
 	{
@@ -382,11 +372,12 @@ CloudResources Clouds::Render(RenderGraph& graph, entt::registry& registry, cons
 		GenerateWeather(list, resources.Get(weatherTag), weatherComp);
 	});
 
-	const auto shadowResources = RenderShadowMap(graph, registry, solarZenithAngle, wind, weatherTag, baseShapeNoiseTag);
+	const auto shadowResources = RenderShadowMap(graph, registry, sunDirection, wind, weatherTag, baseShapeNoiseTag);
 
 	// Bind data is shared in both the bake and composite passes.
 	struct EnvironmentBindData
 	{
+		XMFLOAT3 sunDirection;
 		uint32_t luminanceTexture;
 		uint32_t environmentCloudsTexture;
 		uint32_t weatherTexture;
@@ -394,7 +385,6 @@ CloudResources Clouds::Render(RenderGraph& graph, entt::registry& registry, cons
 		uint32_t atmosphereIrradianceBuffer;
 		uint32_t cameraBuffer;
 		uint32_t cameraIndex;
-		float solarZenithAngle;
 		XMFLOAT2 wind;
 		float time;
 		float densityMultiplier;
@@ -414,7 +404,7 @@ CloudResources Clouds::Render(RenderGraph& graph, entt::registry& registry, cons
 	environmentBakePass.Read(atmosphereIrradiance, ResourceBind::SRV);
 	environmentBakePass.Write(environmentCloudsTag, TextureView{}.UAV("", 0));
 	environmentBakePass.Bind([this, cameraBuffer, weatherTag, baseShapeNoiseTag, curlShapeNoiseTag, atmosphereIrradiance,
-		environmentCloudsTag, solarZenithAngle, wind, counter=environmentBakeCounter](CommandList& list, RenderPassResources& resources)
+		environmentCloudsTag, sunDirection, wind, counter=environmentBakeCounter](CommandList& list, RenderPassResources& resources)
 	{
 		list.BindPipeline(environmentBakeLayout);
 
@@ -428,7 +418,7 @@ CloudResources Clouds::Render(RenderGraph& graph, entt::registry& registry, cons
 		bindData.atmosphereIrradianceBuffer = resources.Get(atmosphereIrradiance);
 		bindData.cameraBuffer = resources.Get(cameraBuffer);
 		bindData.cameraIndex = 0;  // #TODO: Support multiple cameras.
-		bindData.solarZenithAngle = solarZenithAngle;
+		bindData.sunDirection = sunDirection;
 		bindData.time = Renderer::Get().GetAppTime();
 		bindData.wind = wind;
 		bindData.densityMultiplier = densityMultiplier;
@@ -489,7 +479,7 @@ CloudResources Clouds::Render(RenderGraph& graph, entt::registry& registry, cons
 	cloudsPass.Read(atmosphereIrradiance, ResourceBind::SRV);
 	cloudsPass.Output(cloudOutput, OutputBind::RTV, LoadType::Preserve);
 	cloudsPass.Write(cloudDepth, TextureView{}.UAV("", 0));
-	cloudsPass.Bind([this, weatherTag, baseShapeNoiseTag, detailShapeNoiseTag, curlShapeNoiseTag, solarZenithAngle, wind,
+	cloudsPass.Bind([this, weatherTag, baseShapeNoiseTag, detailShapeNoiseTag, curlShapeNoiseTag, sunDirection, wind,
 		cameraBuffer, depthStencil, cloudOutput, blueNoiseTag, cloudDepth, atmosphereIrradiance]
 		(CommandList& list, RenderPassResources& resources)
 	{
@@ -517,13 +507,13 @@ CloudResources Clouds::Render(RenderGraph& graph, entt::registry& registry, cons
 		list.BindPipeline(cloudsLayout);
 
 		struct {
+			XMFLOAT3 sunDirection;
 			uint32_t weatherTexture;
 			uint32_t baseShapeNoiseTexture;
 			uint32_t detailShapeNoiseTexture;
 			uint32_t curlShapeNoiseTexture;
 			uint32_t cameraBuffer;
 			uint32_t cameraIndex;
-			float solarZenithAngle;
 			uint32_t timeSlice;
 			uint32_t depthTexture;
 			uint32_t geometryDepthTexture;
@@ -531,10 +521,9 @@ CloudResources Clouds::Render(RenderGraph& graph, entt::registry& registry, cons
 			uint32_t atmosphereIrradianceBuffer;
 			uint32_t outputResolution[2];
 			uint32_t upscaledResolution[2];
-			float time;
 			XMFLOAT2 wind;
+			float time;
 			float densityMultiplier;
-			float padding;
 		} bindData;
 
 		bindData.weatherTexture = resources.Get(weatherTag);
@@ -543,7 +532,7 @@ CloudResources Clouds::Render(RenderGraph& graph, entt::registry& registry, cons
 		bindData.curlShapeNoiseTexture = resources.Get(curlShapeNoiseTag);
 		bindData.cameraBuffer = resources.Get(cameraBuffer);
 		bindData.cameraIndex = 0;  // #TODO: Support multiple cameras.
-		bindData.solarZenithAngle = solarZenithAngle;
+		bindData.sunDirection = sunDirection;
 		bindData.timeSlice = Renderer::Get().GetAppFrame() % 16;
 		bindData.depthTexture = resources.Get(cloudDepth);
 		bindData.geometryDepthTexture = resources.Get(depthStencil);
@@ -564,84 +553,6 @@ CloudResources Clouds::Render(RenderGraph& graph, entt::registry& registry, cons
 		list.DrawFullscreenQuad();
 	});
 
-	const bool geometryContribution = asResources.valid && *CvarGet("atmosphereVisibilityContributeGeometry", int) > 0;
-	const bool cloudsContribution = shadowResources && *CvarGet("atmosphereVisibilityContributeClouds", int) > 0;
-
-	auto& visibilityPass = graph.AddPass("Clouds Sky Visibility Pass", ExecutionQueue::Compute, *CvarGet("atmosphereVisibility", int) > 0);
-	// #TODO: rename visibility and consider moving to atmosphere instead.
-	const auto cloudVisibility = visibilityPass.Create(TransientTextureDescription{
-		.width = 0,
-		.height = 0,
-		.depth = 1,
-		.resolutionScale = cloudRenderScale,
-		.format = DXGI_FORMAT_R16G16_FLOAT
-	}, VGText("Clouds visibility map"));
-	visibilityPass.Read(cameraBuffer, ResourceBind::SRV);
-	visibilityPass.Read(depthStencil, ResourceBind::SRV);
-	visibilityPass.Read(blueNoiseTag, ResourceBind::SRV);
-	if (cloudsContribution)
-	{
-		visibilityPass.Read(shadowResources->shadowMap, ResourceBind::SRV);
-		visibilityPass.Read(shadowResources->cascadeBuffer, ResourceBind::SRV);
-	}
-	if (geometryContribution)
-	{
-		visibilityPass.Read(asResources.tlasTag, ResourceBind::AS);
-	}
-	visibilityPass.Write(cloudVisibility, TextureView{}
-		.UAV("", 0));
-	visibilityPass.Bind([this, geometryContribution, cloudsContribution, cameraBuffer, shadowResources, depthStencil, blueNoiseTag,
-		cloudVisibility, solarZenithAngle, weatherComp, asResources]
-		(CommandList& list, RenderPassResources& resources)
-	{
-		auto visibilityLayout = RenderPipelineLayout{}
-			.ComputeShader({ "Clouds/Visibility", "Main" });
-
-		if (geometryContribution)
-			visibilityLayout.Macro({ "VISIBILITY_ENABLE_GEOMETRY" });
-		if (cloudsContribution)
-			visibilityLayout.Macro({ "VISIBILITY_ENABLE_CLOUDS" });
-
-		list.BindPipeline(visibilityLayout);
-
-		struct {
-			uint32_t outputTexture;
-			uint32_t cloudShadowMap;
-			uint32_t cloudShadowCascadeBuffer;
-			uint32_t cameraBuffer;
-			uint32_t cameraIndex;
-			float solarZenithAngle;
-			uint32_t timeSlice;
-			uint32_t geometryDepthTexture;
-			uint32_t blueNoiseTexture;
-			uint32_t accelerationStructure;
-			uint32_t upscaledResolution[2];
-			float globalWeatherCoverage;
-		} bindData;
-
-		bindData.outputTexture = resources.Get(cloudVisibility);
-		bindData.cloudShadowMap = cloudsContribution ? resources.Get(shadowResources->shadowMap) : 0;
-		bindData.cloudShadowCascadeBuffer = cloudsContribution ? resources.Get(shadowResources->cascadeBuffer) : 0;
-		bindData.cameraBuffer = resources.Get(cameraBuffer);
-		bindData.cameraIndex = 0;  // #TODO: Support multiple cameras.
-		bindData.solarZenithAngle = solarZenithAngle;
-		bindData.timeSlice = Renderer::Get().GetAppFrame() % 16;
-		bindData.geometryDepthTexture = resources.Get(depthStencil);
-		bindData.blueNoiseTexture = resources.Get(blueNoiseTag);
-		bindData.accelerationStructure = geometryContribution ? resources.Get(asResources.tlasTag) : 0;
-		bindData.upscaledResolution[0] = device->renderWidth;
-		bindData.upscaledResolution[1] = device->renderHeight;
-		bindData.globalWeatherCoverage = weatherComp.coverage;
-
-		list.BindConstants("bindData", bindData);
-
-		const auto& outputComponent = device->GetResourceManager().Get(resources.GetTexture(cloudVisibility));
-		const auto dispatchX = std::ceilf(outputComponent.description.width / 8.f);
-		const auto dispatchY = std::ceilf(outputComponent.description.height / 8.f);
-
-		list.Dispatch(dispatchX, dispatchY, 1);
-	});
-
 	auto& upscalePass = graph.AddPass("Clouds Upscale Pass", ExecutionQueue::Compute);
 	const auto cloudOutputUpscaled = upscalePass.Create(TransientTextureDescription{
 		.width = 0,
@@ -657,27 +568,17 @@ CloudResources Clouds::Render(RenderGraph& graph, entt::registry& registry, cons
 		.resolutionScale = 1.f,
 		.format = DXGI_FORMAT_R32_FLOAT
 	}, VGText("Clouds upscaled depth"));
-	const auto cloudVisibilityUpscaled = upscalePass.Create(TransientTextureDescription{
-		.width = 0,
-		.height = 0,
-		.depth = 1,
-		.resolutionScale = 1.f,
-		.format = DXGI_FORMAT_R16G16_FLOAT
-	}, VGText("Clouds upscaled sky visibility"));
 	upscalePass.Read(cameraBuffer, ResourceBind::SRV);
 	upscalePass.Read(depthStencil, ResourceBind::SRV);
 	upscalePass.Read(cloudOutput, ResourceBind::SRV);
 	upscalePass.Read(cloudDepth, ResourceBind::SRV);
-	upscalePass.Read(cloudVisibility, ResourceBind::SRV);
 	upscalePass.Read(lastFrameScatteringUpscaled, ResourceBind::SRV);
 	upscalePass.Read(lastFrameDepthUpscaled, ResourceBind::SRV);
-	upscalePass.Read(lastFrameVisibilityUpscaled, ResourceBind::SRV);
 	upscalePass.Write(cloudOutputUpscaled, TextureView{}.UAV("", 0));
 	upscalePass.Write(cloudDepthUpscaled, TextureView{}.UAV("", 0));
-	upscalePass.Write(cloudVisibilityUpscaled, TextureView{}.UAV("", 0));
-	upscalePass.Bind([this, cameraBuffer, depthStencil, cloudOutput, cloudDepth, cloudVisibility, oldUpscaled=lastFrameScatteringUpscaled,
-		oldDepthUpscaled=lastFrameDepthUpscaled, oldVisibilityUpscaled=lastFrameVisibilityUpscaled, cloudOutputUpscaled,
-		cloudDepthUpscaled, cloudVisibilityUpscaled](CommandList& list, RenderPassResources& resources)
+	upscalePass.Bind([this, cameraBuffer, depthStencil, cloudOutput, cloudDepth, oldUpscaled=lastFrameScatteringUpscaled,
+		oldDepthUpscaled=lastFrameDepthUpscaled, cloudOutputUpscaled, cloudDepthUpscaled]
+		(CommandList& list, RenderPassResources& resources)
 	{
 		auto upscaleLayout = RenderPipelineLayout{}
 			.ComputeShader({ "Clouds/Upscale", "Main" });
@@ -691,13 +592,10 @@ CloudResources Clouds::Render(RenderGraph& graph, entt::registry& registry, cons
 			uint32_t geometryDepthTexture;
 			uint32_t newScatteringTransmittanceTexture;
 			uint32_t newDepthTexture;
-			uint32_t newVisibilityTexture;
 			uint32_t oldScatteringTransmittanceTexture;
 			uint32_t oldDepthTexture;
-			uint32_t oldVisibilityTexture;
 			uint32_t outputScatteringTransmittanceTexture;
 			uint32_t outputDepthTexture;
-			uint32_t outputVisibilityTexture;
 		} bindData;
 
 		bindData.cameraBuffer = resources.Get(cameraBuffer);
@@ -706,20 +604,15 @@ CloudResources Clouds::Render(RenderGraph& graph, entt::registry& registry, cons
 		bindData.geometryDepthTexture = resources.Get(depthStencil);
 		bindData.newScatteringTransmittanceTexture = resources.Get(cloudOutput);
 		bindData.newDepthTexture = resources.Get(cloudDepth);
-		bindData.newVisibilityTexture = resources.Get(cloudVisibility);
 		bindData.oldScatteringTransmittanceTexture = 0;
 		if (oldUpscaled.id != 0)
 			bindData.oldScatteringTransmittanceTexture = resources.Get(oldUpscaled);
 		bindData.oldDepthTexture = 0;
 		if (oldDepthUpscaled.id != 0)
 			bindData.oldDepthTexture = resources.Get(oldDepthUpscaled);
-		bindData.oldVisibilityTexture = 0;
-		if (oldVisibilityUpscaled.id != 0)
-			bindData.oldVisibilityTexture = resources.Get(oldVisibilityUpscaled);
 
 		bindData.outputScatteringTransmittanceTexture = resources.Get(cloudOutputUpscaled);
 		bindData.outputDepthTexture = resources.Get(cloudDepthUpscaled);
-		bindData.outputVisibilityTexture = resources.Get(cloudVisibilityUpscaled);
 
 		list.BindConstants("bindData", bindData);
 		
@@ -732,7 +625,6 @@ CloudResources Clouds::Render(RenderGraph& graph, entt::registry& registry, cons
 
 	lastFrameScatteringUpscaled = cloudOutputUpscaled;
 	lastFrameDepthUpscaled = cloudDepthUpscaled;
-	lastFrameVisibilityUpscaled = cloudVisibilityUpscaled;
 
-	return { cloudOutputUpscaled, cloudDepthUpscaled, cloudVisibilityUpscaled, cirrusTag, weatherTag, shadowResources };
+	return { cloudOutputUpscaled, cloudDepthUpscaled, cirrusTag, weatherTag, shadowResources };
 }

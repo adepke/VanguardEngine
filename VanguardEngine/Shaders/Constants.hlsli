@@ -17,5 +17,6 @@ static const float3 planetCenter = float3(0.f, 0.f, -6360.f);
 // Clouds
 static const float cloudLayerBottom = 1400.0 / 1000.0;  // Kilometers.
 static const float cloudLayerTop = 5000.0 / 1000.0;  // Kilometers.
+static const float cirrusCloudAltitude = 6705.0 / 1000.0;  // Kilometers, in the middle of the typical 15k-30k feet.
 
 #endif  // __CONSTANTS_HLSLI__

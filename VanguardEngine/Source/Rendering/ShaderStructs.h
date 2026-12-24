@@ -88,14 +88,24 @@ struct VertexAssemblyData
 	VertexMetadata metadata;
 };
 
+// Must match Clusters.hlsli. HLSL aligns structs to 16 bytes, so the offset within a constant buffer must be a multiple of that.
+struct ClusterGrid
+{
+	XMUINT3 dimensions;
+	uint32_t froxelSize;  // Width and height, in pixels.
+	float depthRatio;  // Depth of each slice relative to the previous one.
+	float inverseLogDepthRatio;  // 1 / log(depthRatio)
+	XMFLOAT2 padding;
+};
+
+static_assert(sizeof(ClusterGrid) % 16 == 0, "ClusterGrid must be padded to 16 bytes to match HLSL.");
+
 struct ClusterData
 {
+	ClusterGrid grid;
 	uint32_t lightListBuffer;
 	uint32_t lightInfoBuffer;
-	float logY;
-	int32_t froxelSize;
-	uint32_t dimensions[3];
-	uint32_t padding2;
+	XMFLOAT2 padding;
 };
 
 struct IblData

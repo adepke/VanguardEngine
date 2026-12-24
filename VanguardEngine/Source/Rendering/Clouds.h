@@ -14,7 +14,6 @@ class RenderGraph;
 class CommandList;
 class Atmosphere;
 struct WeatherComponent;
-struct AccelerationStructureResources;
 
 // Only valid if cloud shadows are being rendered.
 struct CloudShadowResources
@@ -27,7 +26,6 @@ struct CloudResources
 {
 	RenderResource cloudsScatteringTransmittance;
 	RenderResource cloudsDepth;
-	RenderResource cloudsVisibilityMap;
 	RenderResource cloudsCirrus;
 	RenderResource weather;
 	std::optional<CloudShadowResources> shadows;
@@ -104,17 +102,15 @@ private:
 
 	RenderResource lastFrameScatteringUpscaled;
 	RenderResource lastFrameDepthUpscaled;
-	RenderResource lastFrameVisibilityUpscaled;
 
 	void GenerateWeather(CommandList& list, uint32_t weatherTexture, const WeatherComponent& weather);
 	void GenerateNoise(CommandList& list, uint32_t baseShapeTexture, uint32_t detailShapeTexture, uint32_t curlShapeTexture);
-	std::optional<CloudShadowResources> RenderShadowMap(RenderGraph& graph, const entt::registry& registry, float solarZenithAngle, XMFLOAT2 wind,
+	std::optional<CloudShadowResources> RenderShadowMap(RenderGraph& graph, const entt::registry& registry, XMFLOAT3 sunDirection, XMFLOAT2 wind,
 		const RenderResource weatherTag, const RenderResource baseShapeNoiseTag);
 
 public:
 	~Clouds();
 
 	void Initialize(RenderDevice* inDevice);
-	// tlasTag enables ray traced geometry occlusion in the sky visibility march when available.
-	CloudResources Render(RenderGraph& graph, entt::registry& registry, const Atmosphere& atmosphere, const RenderResource cameraBuffer, const RenderResource depthStencil, const RenderResource atmosphereIrradiance, const RenderResource luminanceTag, const AccelerationStructureResources& asResources);
+	CloudResources Render(RenderGraph& graph, entt::registry& registry, const Atmosphere& atmosphere, const RenderResource cameraBuffer, const RenderResource depthStencil, const RenderResource atmosphereIrradiance, const RenderResource luminanceTag);
 };

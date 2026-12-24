@@ -18,15 +18,7 @@ enum class RenderOverlay
 {
 	None,
 	Clusters,
-	HiZ,
-	Visibility
-};
-
-enum class VisibilityOverlayMode
-{
-	ShadowStart,
-	ShadowLength,
-	Combined
+	HiZ
 };
 
 class RenderDevice;
@@ -132,8 +124,6 @@ public:
 	RenderOverlay activeOverlay = RenderOverlay::None;
 	TextureHandle overlayTexture;
 	int hiZOverlayMip = 0;
-	int visibilityOverlayMode = (int)VisibilityOverlayMode::Combined;
-	float visibilityOverlayRange = 20.f;
 
 	bool showFps = false;
 

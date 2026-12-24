@@ -8,6 +8,7 @@
 
 struct BindData
 {
+	float3 sunDirection;
 	uint luminanceTexture;
 	uint environmentCloudsTexture;
 	uint weatherTexture;
@@ -15,7 +16,6 @@ struct BindData
 	uint atmosphereIrradianceBuffer;
 	uint cameraBuffer;
 	uint cameraIndex;
-	float solarZenithAngle;
 	float2 wind;
 	float time;
 	float densityMultiplier;
@@ -118,8 +118,6 @@ void Main(uint3 dispatchId : SV_DispatchThreadID)
 	StructuredBuffer<Camera> cameraBuffer = ResourceDescriptorHeap[bindData.cameraBuffer];
 	Camera camera = cameraBuffer[bindData.cameraIndex];
 
-	const float3 sunDirection = float3(sin(bindData.solarZenithAngle), 0.f, cos(bindData.solarZenithAngle));
-
 	float2 uv = (float2(dispatchId.xy) + 0.5f) / width;
 	uv = uv * 2.f - 1.f;
 	const float3 direction = normalize(ComputeDirection(uv, face));
@@ -128,7 +126,7 @@ void Main(uint3 dispatchId : SV_DispatchThreadID)
 
 	float3 scatteredLuminance;
 	float transmittance;
-	RayMarch(camera, direction, sunDirection, bindData.wind, bindData.time, bindData.densityMultiplier, jitter,
+	RayMarch(camera, direction, bindData.sunDirection, bindData.wind, bindData.time, bindData.densityMultiplier, jitter,
 		scatteredLuminance, transmittance);
 
 	const uint3 texel = uint3(dispatchId.xy, face);
