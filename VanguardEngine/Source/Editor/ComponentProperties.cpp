@@ -4,6 +4,7 @@
 
 #include <imgui.h>
 
+#include <algorithm>
 #include <cstring>
 
 bool ComponentProperties::RenderNameComponent(NameComponent& component, entt::registry& registry, entt::entity entity)
@@ -105,6 +106,13 @@ bool ComponentProperties::RenderLightComponent(LightComponent& component, entt::
 
 	changed |= ImGui::InputFloat3("Color", (float*)&component.color);
 
+	// Directional lights use the irradiance of the sun instead.
+	if (component.type == LightType::Point)
+	{
+		changed |= ImGui::DragFloat("Intensity", &component.intensity, 1.f, 0.f, 1000000.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		changed |= ImGui::DragFloat("Radius", &component.radius, 0.25f, 0.01f, 10000.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	}
+
 	return changed;
 }
 
@@ -126,6 +134,36 @@ bool ComponentProperties::RenderWeatherComponent(WeatherComponent& component, en
 	changed |= ImGui::DragFloat("Precipitation", &component.precipitation, 0.005f, 0.f, 1.f);
 	changed |= ImGui::DragFloat("Wind strength", &component.windStrength, 0.01f, 0.f, 1.f);
 	changed |= ImGui::DragFloat2("Wind direction", (float*)&component.windDirection, 0.01f, -1.f, 1.f);
+
+	return changed;
+}
+
+bool ComponentProperties::RenderParticipatingMediaComponent(ParticipatingMediaComponent& component, entt::registry& registry, entt::entity entity)
+{
+	// Density and albedo are easier to work with than the coefficients. The albedo is lost at a density of 0, so don't allow that.
+	constexpr float minimumDensity = 0.0001f;
+
+	float density = std::max(component.extinction, minimumDensity);
+	float albedo[] = { component.scattering.x / density, component.scattering.y / density, component.scattering.z / density };
+
+	bool changed = ImGui::DragFloat("Density", &density, 0.001f, minimumDensity, 100.f, "%.4f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+	changed |= ImGui::ColorEdit3("Albedo", albedo, ImGuiColorEditFlags_Float);
+
+	if (changed)
+	{
+		component.extinction = density;
+		component.scattering = {
+			density * std::clamp(albedo[0], 0.f, 1.f),
+			density * std::clamp(albedo[1], 0.f, 1.f),
+			density * std::clamp(albedo[2], 0.f, 1.f)
+		};
+	}
+
+	changed |= ImGui::DragFloat("Anisotropy", &component.anisotropy, 0.005f, -0.9f, 0.9f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+	changed |= ImGui::DragFloat3("Emissive", (float*)&component.emissive, 0.001f, 0.f, 10000.f, "%.4f", ImGuiSliderFlags_AlwaysClamp);
+	changed |= ImGui::DragFloat("Noise strength", &component.noiseStrength, 0.005f, 0.f, 1.f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+	changed |= ImGui::DragFloat("Noise size", &component.noiseSize, 0.1f, 0.1f, 10000.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	changed |= ImGui::DragFloat3("Noise velocity", (float*)&component.noiseVelocity, 0.01f, -1000.f, 1000.f, "%.2f");
 
 	return changed;
 }

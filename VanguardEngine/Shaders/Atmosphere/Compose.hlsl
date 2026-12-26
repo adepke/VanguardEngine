@@ -7,6 +7,7 @@
 #include "Atmosphere/Sky.hlsli"
 #include "Atmosphere/SkyVolume.hlsli"
 #include "Atmosphere/Visibility.hlsli"
+#include "Volumetrics/MediaVolume.hlsli"
 
 struct BindData
 {
@@ -33,6 +34,10 @@ struct BindData
 	uint skyShadow;
 	uint skyGroundShadow;
 	uint skyCloudShadowMap;  // For the light shafts, 0 if clouds don't cast any.
+	uint mediaVolume;
+	uint mediaShadowRangeTexture;
+	uint mediaShadowCurveTexture;
+	uint mediaShadowCascadeBuffer;
 };
 
 ConstantBuffer<BindData> bindData : register(b0);
@@ -216,7 +221,14 @@ void Main(uint3 dispatchId : SV_DispatchThreadID)
 		// Hit the planet, compute the sun and sky light reflecting off.
 
 		const float3 hitPosition = cameraPosition + rayDirection * planetIntersect.x;
-		const float sunVisibility = CalculateSunVisibility(hitPosition, bindData.globalWeatherCoverage, bindData.cloudShadowMap, bindData.cloudShadowCascadeBuffer);
+		float sunVisibility = CalculateSunVisibility(hitPosition, bindData.globalWeatherCoverage, bindData.cloudShadowMap, bindData.cloudShadowCascadeBuffer);
+#ifdef MEDIA_SUN_SHADOWS
+		MediaShadowMap mediaShadowMap;
+		mediaShadowMap.ranges = ResourceDescriptorHeap[bindData.mediaShadowRangeTexture];
+		mediaShadowMap.curves = ResourceDescriptorHeap[bindData.mediaShadowCurveTexture];
+		mediaShadowMap.cascades = ResourceDescriptorHeap[bindData.mediaShadowCascadeBuffer];
+		sunVisibility *= SampleMediaShadow(mediaShadowMap, hitPosition * 1000.f);  // Kilometers to meters.
+#endif
 		const float skyVisibility = CalculateSkyVisibility(hitPosition, bindData.globalWeatherCoverage);
 		background = GetPlanetRadiance(atmosphere, skyLuts, skyIrradianceLut, skyRay, sunVisibility, skyVisibility);
 
@@ -294,6 +306,18 @@ void Main(uint3 dispatchId : SV_DispatchThreadID)
 #endif
 	}
 
+#ifdef MEDIA
+	// Media is in front of everything else. The planet isn't in the depth buffer.
+	const float mediaDistance = hitSurface ? geometryDepth : (hitPlanet ? planetIntersect.x * 1000.f : mediaRange);
+#ifdef MEDIA_REFERENCE
+	Texture2D<float4> mediaReference = ResourceDescriptorHeap[bindData.mediaVolume];
+	const float4 media = mediaReference[dispatchId.xy];
+#else
+	Texture3D<float4> mediaVolume = ResourceDescriptorHeap[bindData.mediaVolume];
+	const float4 media = SampleMediaVolume(mediaVolume, uv, mediaDistance);
+#endif
+	finalColor = media.xyz + media.w * finalColor;
+#endif
 	
 	outputTexture[dispatchId.xy] = float4(finalColor, 1);
 }

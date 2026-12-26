@@ -52,7 +52,10 @@ struct Light
 	XMFLOAT3 color;
 	float luminance;
 	XMFLOAT3 direction;
-	float padding;
+	float radius;
+	XMUINT4 mediaMask;
+	uint32_t changed;
+	XMFLOAT3 padding;
 };
 
 static const uint32_t vertexChannelPosition = 0;
@@ -114,6 +117,19 @@ struct IblData
 	uint32_t prefilterTexture;
 	uint32_t brdfTexture;
 	uint32_t prefilterLevels;
+};
+
+// Describes a cascade of a volumetric shadow map as it was last rendered. The units are up to the user. Must match ShadowCascades.hlsli.
+struct ShadowCascade
+{
+	XMFLOAT3 right;
+	float size = 0.f;  // 0 if the cascade is unused.
+	XMFLOAT3 up;
+	float padding0;
+	XMFLOAT3 sunDirection;  // Towards the sun.
+	float padding1;
+	XMFLOAT2 center;  // Projected onto right and up.
+	XMFLOAT2 padding2;
 };
 
 struct ObjectData

@@ -30,7 +30,8 @@
 	func(archive, LightComponent) \
 	func(archive, TimeOfDayComponent) \
 	func(archive, AssetComponent) \
-	func(archive, WeatherComponent)
+	func(archive, WeatherComponent) \
+	func(archive, ParticipatingMediaComponent)
 
 // Macro hackery to count the number of components.
 #define COMPONENT_COUNT(x, y) +1

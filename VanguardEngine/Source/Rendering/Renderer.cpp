@@ -17,6 +17,7 @@
 #include <Editor/Editor.h>
 #include <Utility/Math.h>
 
+#include <array>
 #include <vector>
 #include <utility>
 #include <cstring>
@@ -292,6 +293,8 @@ BufferHandle Renderer::CreateLightBuffer(const entt::registry& registry)
 	std::vector<Light> lights{};
 	lights.reserve(viewSize);
 
+	std::unordered_map<entt::entity, Light> frameLights;
+
 	size_t index = 0;
 	lightView.each([&](auto entity, const auto& transform, const auto& light)
 	{
@@ -299,17 +302,38 @@ BufferHandle Renderer::CreateLightBuffer(const entt::registry& registry)
 		XMFLOAT3 directionUnpacked;
 		XMStoreFloat3(&directionUnpacked, direction);
 
+		// Directional light colors are a multiplier against the sun, so intensity doesn't apply to them.
+		const float intensity = light.type == LightType::Point ? light.intensity : 1.f;
+
 		Light instance{
 			.position = transform.translation,
 			.type = static_cast<uint32_t>(light.type),
-			.color = light.color,
+			.color = { light.color.x * intensity, light.color.y * intensity, light.color.z * intensity },
 			.luminance = 1.f,  // #TEMP
-			.direction = directionUnpacked
+			.direction = directionUnpacked,
+			.radius = std::max(light.radius, 0.01f)
 		};
+
+		if (light.type == LightType::Point)
+		{
+			instance.mediaMask = participatingMedia.GetLightMask(instance.position, instance.radius);
+
+			const auto getState = [](const Light& light)
+			{
+				return std::array{ light.position.x, light.position.y, light.position.z, light.color.x, light.color.y, light.color.z, light.radius };
+			};
+
+			// New lights count as changed as well.
+			const auto last = lastFrameLights.find(entity);
+			instance.changed = last == lastFrameLights.end() || getState(last->second) != getState(instance);
+			frameLights.emplace(entity, instance);
+		}
 
 		lights.emplace_back(instance);
 		++index;
 	});
+
+	lastFrameLights = std::move(frameLights);
 
 	// If no lights exist, create a dummy light that does nothing.
 	// This is a bit of a hack since the resource manager cannot create empty resources,
@@ -321,7 +345,8 @@ BufferHandle Renderer::CreateLightBuffer(const entt::registry& registry)
 			.position = { 0.f, 0.f, 0.f },
 			.type = static_cast<uint32_t>(LightType::Point),
 			.color = { 0.f, 0.f, 0.f },
-			.luminance = 0.f
+			.luminance = 0.f,
+			.radius = 0.01f
 		});
 		++index;
 	}
@@ -412,6 +437,7 @@ void Renderer::Initialize(std::unique_ptr<WindowFrame>&& inWindow, std::unique_p
 	clouds.Initialize(device.get());
 	accelerationStructures.Initialize(device.get());
 	rayTracedShadows.Initialize(device.get());
+	participatingMedia.Initialize(device.get());
 	DebugDraw::Get().Initialize(device.get());
 
 	std::vector<D3D12_INDIRECT_ARGUMENT_DESC> meshIndirectArgDescs;
@@ -464,6 +490,7 @@ void Renderer::Render(entt::registry& registry)
 
 	UpdateGpuScene(registry);
 	UpdateCameraBuffer(registry);
+	participatingMedia.Update(registry);
 
 	RenderGraph graph{ &renderGraphResources };
 	
@@ -482,6 +509,8 @@ void Renderer::Render(entt::registry& registry)
 	auto meshIndirectRenderArgsTag = graph.Import(meshIndirectRenderArgs);
 
 	graph.Tag(backBufferTag, ResourceTag::BackBuffer);
+
+	auto mediaResources = participatingMedia.Import(graph);
 
 	auto lastFrameHiZ = occlusionCulling.GetLastFrameHiZ();
 
@@ -595,7 +624,7 @@ void Renderer::Render(entt::registry& registry)
 	});
 
 	// #TODO: Don't have this here.
-	const auto clusterResources = clusteredCulling.Render(graph, registry, cameraBufferTag, depthStencilTag, lightBufferTag, instanceBufferTag, meshResources, meshIndirectCulledRenderArgsTag);
+	const auto clusterResources = clusteredCulling.Render(graph, registry, cameraBufferTag, depthStencilTag, lightBufferTag, instanceBufferTag, meshResources, meshIndirectCulledRenderArgsTag, mediaResources);
 
 	const auto asResources = accelerationStructures.Render(graph, registry, *meshFactory, meshResources.positionTag);
 	std::optional<RenderResource> sunShadowTag;
@@ -611,7 +640,7 @@ void Renderer::Render(entt::registry& registry)
 	const auto [luminanceTexture, atmosphereIrradiance] = atmosphere.RenderEnvironmentMap(graph, atmosphereResources, cameraBufferTag, registry);
 
 	// #TODO: Don't have this here.
-	occlusionCulling.Render(graph, cameraFrozen, depthStencilTag);
+	const auto hiZTag = occlusionCulling.Render(graph, cameraFrozen, depthStencilTag);
 
 	// #TODO: Don't have this here.
 	// Note clouds must run before IBL since it contributes to the luminance cube.
@@ -628,6 +657,40 @@ void Renderer::Render(entt::registry& registry)
 	{
 		weatherComp = weather;
 	});
+
+	// #TODO: Don't have this here.
+	std::optional<RenderResource> mediaVolumeTag;
+	if (mediaResources)
+	{
+		MediaLightingInputs mediaInputs{
+			.cameraBuffer = cameraBufferTag,
+			.depthStencil = depthStencilTag,
+			.atmosphereIrradiance = atmosphereIrradiance,
+			.lightBuffer = lightBufferTag,
+			.lightList = clusterResources.lightList,
+			.lightInfo = clusterResources.lightInfo,
+			.clusterGrid = clusteredCulling.GetGrid(),
+			.cloudShadows = cloudResources.shadows,
+			.sunDirection = atmosphere.GetSunDirection(registry),
+			.sunColor = hasSun ? registry.get<LightComponent>(atmosphere.sunLight).color : XMFLOAT3{ 0.f, 0.f, 0.f },
+			.globalWeatherCoverage = weatherComp.coverage
+		};
+		if (!cameraFrozen)
+			mediaInputs.hiZ = hiZTag;
+		if (asResources.valid)
+			mediaInputs.accelerationStructure = asResources.tlasTag;
+		registry.view<const TransformComponent, const LightComponent>().each([&mediaInputs](auto entity, const auto& transform, const auto& light)
+		{
+			mediaInputs.hasPointLights |= light.type == LightType::Point;
+		});
+
+		if (hasSun)
+			participatingMedia.RenderSunShadows(graph, *mediaResources, mediaInputs.sunDirection);
+
+		mediaVolumeTag = *CvarGet("mediaReference", int) > 0
+			? participatingMedia.RenderReference(graph, *mediaResources, mediaInputs)
+			: participatingMedia.Render(graph, *mediaResources, mediaInputs);
+	}
 
 	auto& forwardPass = graph.AddPass("Forward Pass", ExecutionQueue::Graphics);
 	const auto outputHDRTag = forwardPass.Create(TransientTextureDescription{
@@ -655,6 +718,17 @@ void Renderer::Render(entt::registry& registry)
 	{
 		forwardPass.Read(cloudResources.shadows->shadowMap, ResourceBind::SRV);
 		forwardPass.Read(cloudResources.shadows->cascadeBuffer, ResourceBind::SRV);
+	}
+	if (mediaResources)
+	{
+		forwardPass.Read(mediaResources->volumeBuffer, ResourceBind::SRV);
+		forwardPass.Read(mediaResources->noise, ResourceBind::SRV);
+		if (mediaResources->shadows)
+		{
+			forwardPass.Read(mediaResources->shadows->rangeTexture, ResourceBind::SRV);
+			forwardPass.Read(mediaResources->shadows->curveTexture, ResourceBind::SRV);
+			forwardPass.Read(mediaResources->shadows->cascadeBuffer, ResourceBind::SRV);
+		}
 	}
 	forwardPass.Output(outputHDRTag, OutputBind::RTV, LoadType::Clear);
 	forwardPass.Bind([&](CommandList& list, RenderPassResources& resources)
@@ -687,7 +761,12 @@ void Renderer::Render(entt::registry& registry)
 			IblData iblData;
 			uint32_t outputResolution[2];
 			uint32_t cloudShadowCascadeBuffer;
-		} bindData;
+			uint32_t mediaVolumeBuffer;
+			uint32_t mediaNoiseTexture;
+			uint32_t mediaShadowRangeTexture;
+			uint32_t mediaShadowCurveTexture;
+			uint32_t mediaShadowCascadeBuffer;
+		} bindData{};
 
 		bindData.objectBuffer = resources.Get(instanceBufferTag);
 		bindData.cameraBuffer = resources.Get(cameraBufferTag);
@@ -703,6 +782,18 @@ void Renderer::Render(entt::registry& registry)
 		bindData.clusterData = clusterData;
 		bindData.iblData = iblData;
 
+		if (mediaResources)
+		{
+			bindData.mediaVolumeBuffer = resources.Get(mediaResources->volumeBuffer);
+			bindData.mediaNoiseTexture = resources.Get(mediaResources->noise);
+			if (mediaResources->shadows)
+			{
+				bindData.mediaShadowRangeTexture = resources.Get(mediaResources->shadows->rangeTexture);
+				bindData.mediaShadowCurveTexture = resources.Get(mediaResources->shadows->curveTexture);
+				bindData.mediaShadowCascadeBuffer = resources.Get(mediaResources->shadows->cascadeBuffer);
+			}
+		}
+
 		const auto& outputComponent = device->GetResourceManager().Get(resources.GetTexture(outputHDRTag));
 		bindData.outputResolution[0] = outputComponent.description.width;
 		bindData.outputResolution[1] = outputComponent.description.height;
@@ -710,14 +801,21 @@ void Renderer::Render(entt::registry& registry)
 		{
 			VGScopedGPUStat("Opaque", device->GetDirectContext(), list.Native());
 
-			list.BindPipeline(forwardOpaqueLayout);
+			auto opaqueLayout = forwardOpaqueLayout;
+			if (mediaResources && *CvarGet("mediaLocalShadowsEnabled", int) > 0)
+				opaqueLayout.Macro({ "MEDIA_LOCAL_SHADOWS" });
+			if (mediaResources && mediaResources->shadows)
+				opaqueLayout.Macro({ "MEDIA_SUN_SHADOWS" });
+
+			list.BindPipeline(opaqueLayout);
 
 			MeshSystem::Render(Renderer::Get(), registry, list, bindData, resources.GetBuffer(meshIndirectCulledRenderArgsTag));
 		}
 	});
 
 	// #TODO: Don't have this here.
-	atmosphere.Render(graph, atmosphereResources, cloudResources, cameraBufferTag, depthStencilTag, outputHDRTag, asResources, registry);
+	atmosphere.Render(graph, atmosphereResources, cloudResources, cameraBufferTag, depthStencilTag, outputHDRTag, asResources, mediaVolumeTag,
+		mediaResources ? mediaResources->shadows : std::nullopt, registry);
 
 	// #TODO: Don't have this here.
 	bloom.Render(graph, outputHDRTag);
@@ -887,7 +985,6 @@ void Renderer::SetResolution(uint32_t width, uint32_t height, bool fullscreen)
 	device->SetResolution(width, height, fullscreen);
 
 	renderGraphResources.DiscardTransients();
-	clusteredCulling.MarkDirty();
 }
 
 void Renderer::FreezeCamera()

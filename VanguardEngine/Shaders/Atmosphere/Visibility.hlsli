@@ -27,7 +27,7 @@ float CalculateSunVisibility(float3 position, float globalWeatherCoverage, uint 
 		return 1.f;
 
 	Texture2DArray<float3> shadowMap = ResourceDescriptorHeap[cloudShadowMap];
-	StructuredBuffer<CloudShadowCascade> cascades = ResourceDescriptorHeap[cloudShadowCascadeBuffer];
+	StructuredBuffer<ShadowCascade> cascades = ResourceDescriptorHeap[cloudShadowCascadeBuffer];
 
 	// Positions outside of the shadow map use the average.
 	return SampleCloudShadow(shadowMap, cascades, position, GetAverageCloudTransmittance(globalWeatherCoverage), finestCascade);

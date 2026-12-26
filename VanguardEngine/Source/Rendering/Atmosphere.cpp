@@ -362,7 +362,8 @@ XMFLOAT3 Atmosphere::GetSunDirection(const entt::registry& registry) const
 }
 
 void Atmosphere::Render(RenderGraph& graph, AtmosphereResources atmosphereResources, CloudResources cloudResources, RenderResource cameraBuffer,
-	RenderResource depthStencil, RenderResource outputHDR, const AccelerationStructureResources& asResources, entt::registry& registry)
+	RenderResource depthStencil, RenderResource outputHDR, const AccelerationStructureResources& asResources, std::optional<RenderResource> mediaVolume,
+	const std::optional<MediaShadowResources>& mediaShadows, entt::registry& registry)
 {
 	const auto sunDirection = GetSunDirection(registry);
 
@@ -404,9 +405,17 @@ void Atmosphere::Render(RenderGraph& graph, AtmosphereResources atmosphereResour
 		composePass.Read(cloudResources.shadows->shadowMap, ResourceBind::SRV);
 		composePass.Read(cloudResources.shadows->cascadeBuffer, ResourceBind::SRV);
 	}
+	if (mediaVolume)
+		composePass.Read(*mediaVolume, ResourceBind::SRV);
+	if (mediaShadows)
+	{
+		composePass.Read(mediaShadows->rangeTexture, ResourceBind::SRV);
+		composePass.Read(mediaShadows->curveTexture, ResourceBind::SRV);
+		composePass.Read(mediaShadows->cascadeBuffer, ResourceBind::SRV);
+	}
 	composePass.Read(depthStencil, ResourceBind::SRV);
 	composePass.Write(outputHDR, TextureView{}.UAV("", 0));
-	composePass.Bind([&, cameraBuffer, atmosphereResources, cloudResources, depthStencil, outputHDR, sunDirection, weatherComp, skyVolume, skyCloudShadows]
+	composePass.Bind([&, cameraBuffer, atmosphereResources, cloudResources, depthStencil, outputHDR, sunDirection, weatherComp, skyVolume, skyCloudShadows, mediaVolume, mediaShadows]
 		(CommandList& list, RenderPassResources& resources)
 	{
 		auto composeLayout = RenderPipelineLayout{}
@@ -417,6 +426,12 @@ void Atmosphere::Render(RenderGraph& graph, AtmosphereResources atmosphereResour
 			composeLayout.Macro({ "CLOUDS_DEBUG_TRANSMITTANCE" });
 		else if (cloudDebugMode == 4)
 			composeLayout.Macro({ "CLOUDS_DEBUG_SHADOW" });
+		if (mediaVolume)
+			composeLayout.Macro({ "MEDIA" });
+		if (mediaVolume && *CvarGet("mediaReference", int) > 0)
+			composeLayout.Macro({ "MEDIA_REFERENCE" });
+		if (mediaShadows)
+			composeLayout.Macro({ "MEDIA_SUN_SHADOWS" });
 
 		list.BindPipeline(composeLayout);
 
@@ -444,6 +459,10 @@ void Atmosphere::Render(RenderGraph& graph, AtmosphereResources atmosphereResour
 			uint32_t skyShadow;
 			uint32_t skyGroundShadow;
 			uint32_t skyCloudShadowMap;
+			uint32_t mediaVolume;
+			uint32_t mediaShadowRangeTexture;
+			uint32_t mediaShadowCurveTexture;
+			uint32_t mediaShadowCascadeBuffer;
 		} bindData;
 
 		bindData.cameraBuffer = resources.Get(cameraBuffer);
@@ -469,6 +488,10 @@ void Atmosphere::Render(RenderGraph& graph, AtmosphereResources atmosphereResour
 		bindData.skyShadow = resources.Get(skyVolume.skyShadow);
 		bindData.skyGroundShadow = resources.Get(skyVolume.groundShadow);
 		bindData.skyCloudShadowMap = skyCloudShadows ? resources.Get(skyCloudShadows->shadowMap) : 0;
+		bindData.mediaVolume = mediaVolume ? resources.Get(*mediaVolume) : 0;
+		bindData.mediaShadowRangeTexture = mediaShadows ? resources.Get(mediaShadows->rangeTexture) : 0;
+		bindData.mediaShadowCurveTexture = mediaShadows ? resources.Get(mediaShadows->curveTexture) : 0;
+		bindData.mediaShadowCascadeBuffer = mediaShadows ? resources.Get(mediaShadows->cascadeBuffer) : 0;
 
 		list.BindConstants("bindData", bindData);
 

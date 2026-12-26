@@ -11,6 +11,7 @@
 #include "Atmosphere/Atmosphere.hlsli"
 #include "Atmosphere/SkyAmbient.hlsli"
 #include "Atmosphere/Visibility.hlsli"
+#include "Volumetrics/Media.hlsli"
 
 struct ClusterData
 {
@@ -46,6 +47,11 @@ struct BindData
 	IblData iblData;
 	uint2 outputResolution;
 	uint cloudShadowCascadeBuffer;
+	uint mediaVolumeBuffer;
+	uint mediaNoiseTexture;
+	uint mediaShadowRangeTexture;
+	uint mediaShadowCurveTexture;
+	uint mediaShadowCascadeBuffer;
 };
 
 ConstantBuffer<BindData> bindData : register(b0);
@@ -235,6 +241,15 @@ float4 PSMain(PixelIn input, bool frontFace : SV_IsFrontFace) : SV_Target
 				light.color *= sunShadowTexture.Load(int3(input.positionCS.xy, 0)).x;
 			}
 			
+#ifdef MEDIA_SUN_SHADOWS
+			MediaShadowMap mediaShadowMap;
+			mediaShadowMap.ranges = ResourceDescriptorHeap[bindData.mediaShadowRangeTexture];
+			mediaShadowMap.curves = ResourceDescriptorHeap[bindData.mediaShadowCurveTexture];
+			mediaShadowMap.cascades = ResourceDescriptorHeap[bindData.mediaShadowCascadeBuffer];
+			if (any(light.color > 0.f))
+				light.color *= SampleMediaShadow(mediaShadowMap, input.position);
+#endif
+
 			// Sky contribution comes from a SH probe at the camera. Note the clamp is to prevent negatives
 			// on sharp peaks.
 			const SH::L2_RGB skySH = LoadSkySHCamera(atmosphereIrradiance);
@@ -247,6 +262,16 @@ float4 PSMain(PixelIn input, bool frontFace : SV_IsFrontFace) : SV_Target
 			output.rgb += (skyVisibility * materialSample.occlusion) * skyIrradiance * skyDiffuseAlbedo / pi;
 		}
 		
+#ifdef MEDIA_LOCAL_SHADOWS
+		const float3 lightOffset = light.position - input.position;
+		if (any(light.mediaMask) && length(lightOffset) < light.radius && dot(lightOffset, normalDirection) > 0.f)
+		{
+			StructuredBuffer<MediaVolume> mediaVolumes = ResourceDescriptorHeap[bindData.mediaVolumeBuffer];
+			Texture3D<float> mediaNoiseTexture = ResourceDescriptorHeap[bindData.mediaNoiseTexture];
+			light.color *= GetMediaTransmittance(mediaVolumes, mediaNoiseTexture, light.mediaMask, input.position, light.position, camera.position.xyz);
+		}
+#endif
+
 		LightSample sample = SampleLight(light, materialSample, camera, viewDirection, input.position, normalDirection);
 		output.rgb += sample.diffuse.rgb;
 	}
@@ -258,6 +283,9 @@ float4 PSMain(PixelIn input, bool frontFace : SV_IsFrontFace) : SV_Target
 		prefilterMap, brdfMap, bilinearClamp);
 	
 	output.rgb += materialSample.emissive;
+
+	// Surfaces very close to a point light can exceed the range of the render target. Infinity would spread through the bloom.
+	output.rgb = min(output.rgb, 65504.f);
 
 	return output;
 }

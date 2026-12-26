@@ -6,6 +6,7 @@
 #include "Atmosphere/Atmosphere.hlsli"
 #include "Atmosphere/Sky.hlsli"
 #include "Atmosphere/SkyVolume.hlsli"
+#include "RayTracing/Visibility.hlsli"
 
 struct BindData
 {
@@ -65,48 +66,22 @@ float2 SampleVisibilityHistory(Camera camera, uint3 froxel)
 	return history.SampleLevel(bilinearClamp, GetSkyVisibilityCoord(previousUv, previousDistance * 0.001f), 0);
 }
 
-float TraceGeometryVisibility(float3 position)
-{
-	RaytracingAccelerationStructure accelerationStructure = ResourceDescriptorHeap[bindData.accelerationStructure];
-
-	RayDesc ray;
-	ray.Origin = position * 1000.f;  // Kilometers to meters.
-	ray.Direction = bindData.sunDirection;
-	ray.TMin = 0.1f;  // Small bias against acne from samples landing just above the depth surface.
-	ray.TMax = 100000.f;
-
-	RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
-	query.TraceRayInline(accelerationStructure, RAY_FLAG_NONE, 0xFF, ray);
-	query.Proceed();
-
-	return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.f : 1.f;
-}
-
 // Returns (visibility, 1), or 0 if the sampled point is behind a surface.
 float2 SampleVisibility(Camera camera, uint3 froxel)
 {
 	Texture2D<float> blueNoiseTexture = ResourceDescriptorHeap[bindData.blueNoiseTexture];
 	const float3 noise = GetFroxelNoise(blueNoiseTexture, froxel, bindData.frame);
 
-	// Compose interpolates between froxels, so the pixels that read this one are up to a full froxel away. Sample all of them, with
-	// the same weights as the interpolation. Mirrored at the edges of the screen.
-	float2 uv = abs(GetFroxelUv(froxel.xy + GetFroxelTentOffset(noise.xy), skyVolumeSize.xy));
-	uv = 1.f - abs(1.f - uv);
+	const float2 uv = GetFroxelSampleUv(froxel.xy, skyVolumeSize.xy, noise.xy);
 
 	float start = GetSkyVolumeSliceDistance(froxel.z - 1.f);
 	float end = GetSkyVolumeSliceDistance(froxel.z);
 
 	// Only the air in front of the geometry matters. Samples inside of the geometry would be in shadow, and darken it.
 	Texture2D<float> geometryDepthTexture = ResourceDescriptorHeap[bindData.geometryDepthTexture];
-	uint width, height;
-	geometryDepthTexture.GetDimensions(width, height);
-	const float geometryDepth = geometryDepthTexture.Load(uint3(min(uv * float2(width, height), float2(width, height) - 1.f), 0));
-	if (HitGeometry(geometryDepth))
-	{
-		end = min(end, ComputeRayDistance(camera, uv, geometryDepth) * 0.001f);  // Meters to kilometers.
-		if (end <= start)
-			return 0.f;
-	}
+	end = min(end, LoadGeometryDistance(camera, geometryDepthTexture, uv) * 0.001f);  // Meters to kilometers.
+	if (end <= start)
+		return 0.f;
 
 	const float3 origin = ComputeAtmosphereCameraPosition(camera);
 	const float3 direction = ComputeRayDirection(camera, uv);
@@ -124,7 +99,11 @@ float2 SampleVisibility(Camera camera, uint3 froxel)
 
 #ifdef SKY_GEOMETRY_SHADOWS
 	if (visibility > 0.01f)
-		visibility *= TraceGeometryVisibility(position);
+	{
+		// The bias prevents acne from samples landing just above the depth surface.
+		RaytracingAccelerationStructure accelerationStructure = ResourceDescriptorHeap[bindData.accelerationStructure];
+		visibility *= TraceVisibility(accelerationStructure, position * 1000.f, bindData.sunDirection, 0.1f, 100000.f) ? 1.f : 0.f;
+	}
 #endif
 
 	return float2(visibility, 1.f);

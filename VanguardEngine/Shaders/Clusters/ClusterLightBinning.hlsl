@@ -3,6 +3,7 @@
 #include "RootSignature.hlsli"
 #include "Light.hlsli"
 #include "Geometry.hlsli"
+#include "Clusters/Clusters.hlsli"
 
 struct BindData
 {
@@ -34,7 +35,7 @@ bool LightInFroxel(Camera camera, Light light, AABB aabb)
 		{
 			// #TODO: Precompute view space position of each light in a separate pass to prevent redundant work.
 			float4 viewSpace = mul(float4(light.position, 1.f), camera.view);
-			return SphereAABBIntersection(viewSpace.xyz, ComputeLightRadius(light), aabb);
+			return SphereAABBIntersection(viewSpace.xyz, light.radius, aabb);
 		}
 		case LightType::Directional:
 			return true;
@@ -57,13 +58,16 @@ void Main(uint3 dispatchId : SV_DispatchThreadID, uint3 groupId : SV_GroupID, ui
 	RWStructuredBuffer<uint> lightList = ResourceDescriptorHeap[bindData.lightListBuffer];
 	RWStructuredBuffer<uint2> clusterLightInfo = ResourceDescriptorHeap[bindData.lightInfoBuffer];
 
+	// The dense cluster list contains cluster indices of active froxels.
+	const uint clusterIndex = denseClusterList[groupId.y * clusterBinningDispatchWidth + groupId.x];
+	if (clusterIndex == invalidClusterIndex)
+		return;
+
 	// Only one thread in the group needs to initialize group variables and find the froxel bounds.
 	if (groupIndex == 0)
 	{
 		localLightCount = 0;
-		
-		// The dense cluster list contains cluster indices of active froxels. Assuming 1-dimensional dispatch.
-		froxelBounds = clusterBounds[denseClusterList[groupId.x]];
+		froxelBounds = clusterBounds[clusterIndex];
 	}
 	
 	GroupMemoryBarrierWithGroupSync();
@@ -89,7 +93,7 @@ void Main(uint3 dispatchId : SV_DispatchThreadID, uint3 groupId : SV_GroupID, ui
 	{
 		localLightCount = min(localLightCount, MAX_LIGHTS_PER_FROXEL);  // Prevent overflowing light bins.
 		InterlockedAdd(lightCounter[0], localLightCount, globalLightListOffset);
-		clusterLightInfo[denseClusterList[groupId.x]] = uint2(globalLightListOffset, localLightCount);
+		clusterLightInfo[clusterIndex] = uint2(globalLightListOffset, localLightCount);
 	}
 	
 	GroupMemoryBarrierWithGroupSync();

@@ -78,10 +78,14 @@ enum class LightType
 
 struct LightComponent
 {
-	NLOHMANN_DEFINE_TYPE_INTRUSIVE(LightComponent, type, color);
+	// Scenes from before intensity and radius were added don't have them, so fall back to the defaults.
+	NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(LightComponent, type, color, intensity, radius);
 
 	LightType type = LightType::Point;
 	XMFLOAT3 color = { 1.f, 1.f, 1.f };
+	// Point lights only.
+	float intensity = 100.f;  // Irradiance at a distance of 1 meter, falls off with the squared distance.
+	float radius = 50.f;  // The light fades out completely at this distance, in meters.
 };
 
 enum class TimeOfDayAnimation
@@ -110,4 +114,20 @@ struct WeatherComponent
 	float precipitation = 0.f;
 	float windStrength = 0.f;
 	XMFLOAT2 windDirection = { 0.f, 0.f };
+};
+
+// Fog or smoke that fills a box. The box comes from the transform of the entity, where a scale of 1 is 1 meter.
+struct ParticipatingMediaComponent
+{
+	// Missing fields fall back to the defaults, so that adding more of them doesn't break existing scenes.
+	NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(ParticipatingMediaComponent, scattering, extinction, anisotropy, emissive,
+		noiseStrength, noiseSize, noiseVelocity);
+
+	XMFLOAT3 scattering = { 0.045f, 0.045f, 0.045f };  // Per meter.
+	float extinction = 0.05f;  // Per meter.
+	float anisotropy = 0.f;  // Henyey-Greenstein, from -0.9 (backward) to 0.9 (forward).
+	XMFLOAT3 emissive = { 0.f, 0.f, 0.f };  // Radiance per meter.
+	float noiseStrength = 0.f;  // 0 is uniform, with 1 the noise can remove all of the density.
+	float noiseSize = 10.f;  // Meters until the noise repeats.
+	XMFLOAT3 noiseVelocity = { 0.f, 0.f, 0.f };  // Meters per second, in the space of the box.
 };

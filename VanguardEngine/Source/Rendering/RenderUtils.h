@@ -8,6 +8,7 @@
 #include <Rendering/ResourceHandle.h>
 #include <Rendering/DescriptorHeap.h>
 #include <Rendering/RenderGraphResource.h>
+#include <Rendering/ShaderStructs.h>
 
 class RenderDevice;
 class CommandList;
@@ -27,6 +28,9 @@ private:
 public:
 	void Initialize(RenderDevice* inDevice);
 	void Destroy();
+
+	// Shadow map cascade centered around a position. The size and position can have any unit.
+	static ShadowCascade ComputeShadowCascade(XMFLOAT3 sunDirection, XMFLOAT3 position, float size, uint32_t resolution);
 
 	void ClearUAV(CommandList& list, BufferHandle buffer, uint32_t bufferHandle, const DescriptorHandle& nonVisibleDescriptor);
 	void GaussianBlur(CommandList& list, RenderPassResources& resources, RenderResource texture, uint32_t radius, float sigma = -1.f);

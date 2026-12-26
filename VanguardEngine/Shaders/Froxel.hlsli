@@ -104,4 +104,22 @@ float2 GetFroxelTentOffset(float2 noise)
 	return select(noise < 0.5f, sqrt(2.f * noise) - 1.f, 1.f - sqrt(2.f - 2.f * noise));
 }
 
+// Returns a random position on the screen to sample a froxel at. Users interpolate between froxels, so the pixels that read this one
+// are up to a full froxel away. This covers all of them, with the same weights as the interpolation. Mirrored at the edges of the screen.
+float2 GetFroxelSampleUv(uint2 froxel, float2 size, float2 noise)
+{
+	const float2 uv = abs(GetFroxelUv(froxel + GetFroxelTentOffset(noise), size));
+	return 1.f - abs(1.f - uv);
+}
+
+// Distance along the ray to the geometry in the depth buffer, in meters. Extremely large if there isn't any.
+float LoadGeometryDistance(Camera camera, Texture2D<float> geometryDepthTexture, float2 uv)
+{
+	uint width, height;
+	geometryDepthTexture.GetDimensions(width, height);
+	const float depth = geometryDepthTexture.Load(uint3(min(uv * float2(width, height), float2(width, height) - 1.f), 0));
+
+	return HitGeometry(depth) ? ComputeRayDistance(camera, uv, depth) : 1e30f;
+}
+
 #endif  // __FROXEL_HLSLI__

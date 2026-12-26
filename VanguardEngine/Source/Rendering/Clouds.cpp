@@ -134,17 +134,7 @@ std::optional<CloudShadowResources> Clouds::RenderShadowMap(RenderGraph& graph, 
 
 	for (const auto i : updates)
 	{
-		auto& cascade = shadowCascades[i];
-		cascade.right = { 0.f, 1.f, 0.f };
-		cascade.up = { sunDirection.z, 0.f, -sunDirection.x };
-		cascade.sunDirection = sunDirection;
-		cascade.size = extent * std::pow(cascadeScale, static_cast<float>(i));
-
-		// Snap to texels so that shadows are stable when the camera moves.
-		const float texelSize = cascade.size / resolution;
-		const float centerX = cameraPosition.y;
-		const float centerY = cameraPosition.x * cascade.up.x + cameraPosition.z * cascade.up.z;
-		cascade.center = { std::floor(centerX / texelSize) * texelSize, std::floor(centerY / texelSize) * texelSize };
+		shadowCascades[i] = RenderUtils::ComputeShadowCascade(sunDirection, cameraPosition, extent * std::pow(cascadeScale, static_cast<float>(i)), resolution);
 	}
 
 	resourceManager.Write(shadowCascadeBuffer, std::vector<ShadowCascade>{ shadowCascades.begin(), shadowCascades.end() });

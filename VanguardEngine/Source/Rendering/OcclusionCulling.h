@@ -29,7 +29,8 @@ private:
 public:
 	void Initialize(RenderDevice* inDevice);
 	RenderResource GetLastFrameHiZ();
-	void Render(RenderGraph& graph, bool cameraFrozen, const RenderResource depthStencilTag);
+	// Returns the Hi-Z of this frame, which isn't updated if the camera is frozen.
+	RenderResource Render(RenderGraph& graph, bool cameraFrozen, const RenderResource depthStencilTag);
 	RenderResource RenderDebugOverlay(RenderGraph& graph, int mipLevel, const RenderResource cameraBufferTag);
 };
 

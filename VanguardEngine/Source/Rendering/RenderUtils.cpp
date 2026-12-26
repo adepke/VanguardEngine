@@ -32,6 +32,23 @@ void RenderUtils::Destroy()
 	device->GetResourceManager().Destroy(blueNoise);
 }
 
+ShadowCascade RenderUtils::ComputeShadowCascade(XMFLOAT3 sunDirection, XMFLOAT3 position, float size, uint32_t resolution)
+{
+	ShadowCascade cascade;
+	cascade.right = { 0.f, 1.f, 0.f };
+	cascade.up = { sunDirection.z, 0.f, -sunDirection.x };
+	cascade.sunDirection = sunDirection;
+	cascade.size = size;
+
+	// Snap to texels so that shadows are stable when the camera moves.
+	const float texelSize = cascade.size / resolution;
+	const float centerX = position.y;
+	const float centerY = position.x * cascade.up.x + position.z * cascade.up.z;
+	cascade.center = { std::floor(centerX / texelSize) * texelSize, std::floor(centerY / texelSize) * texelSize };
+
+	return cascade;
+}
+
 void RenderUtils::ClearUAV(CommandList& list, BufferHandle buffer, uint32_t bufferHandle, const DescriptorHandle& nonVisibleDescriptor)
 {
 	VGScopedGPUStat("Clear UAV", device->GetDirectContext(), list.Native());

@@ -1123,6 +1123,11 @@ void EditorUI::DrawSelectionGizmo(entt::registry& registry)
 		}
 	}
 
+	if (registry.all_of<ParticipatingMediaComponent>(hierarchySelectedEntity))
+	{
+		Draw::Cube(BuildObjectWorldMatrix(transform), { 1.f, 1.f, 1.f, 1.f });
+	}
+
 	// Behind-camera early-out. ImGuizmo has its own check, but it doesn't work with reverse Z.
 	// Do the test in view space, where the projection quirk doesn't apply: in RH view space,
 	// in-front points have z < 0. Allow an in-progress drag to keep updating even if the entity

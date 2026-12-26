@@ -102,12 +102,11 @@ float3 RayMarchShadow(float3 origin, float3 direction)
 void Main(uint3 dispatchId : SV_DispatchThreadID)
 {
 	RWTexture2DArray<float3> outputTexture = ResourceDescriptorHeap[bindData.outputTexture];
-	StructuredBuffer<CloudShadowCascade> cascadeBuffer = ResourceDescriptorHeap[bindData.cascadeBuffer];
-	const CloudShadowCascade cascade = cascadeBuffer[bindData.cascadeIndex];
+	StructuredBuffer<ShadowCascade> cascadeBuffer = ResourceDescriptorHeap[bindData.cascadeBuffer];
+	const ShadowCascade cascade = cascadeBuffer[bindData.cascadeIndex];
 
 	const float2 uv = (dispatchId.xy + 0.5f) / bindData.resolution;
-	const float2 planePosition = cascade.center + (uv - 0.5f) * cascade.size;
-	const float3 origin = cascade.right * planePosition.x + cascade.up * planePosition.y + cascade.sunDirection * rayStartDistance;
+	const float3 origin = GetShadowCascadeRayOrigin(cascade, uv) + cascade.sunDirection * rayStartDistance;
 
 	outputTexture[uint3(dispatchId.xy, bindData.cascadeIndex)] = RayMarchShadow(origin, -cascade.sunDirection);
 }

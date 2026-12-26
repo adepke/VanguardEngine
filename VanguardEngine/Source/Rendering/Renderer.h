@@ -21,12 +21,14 @@
 #include <Rendering/Clouds.h>
 #include <Rendering/AccelerationStructures.h>
 #include <Rendering/Shadows.h>
+#include <Rendering/ParticipatingMedia.h>
 #include <Rendering/TextureCapture.h>
 #include <Utility/SlotAllocator.h>
 
 #include <entt/entt.hpp>
 
 #include <filesystem>
+#include <unordered_map>
 #include <vector>
 
 struct TransformComponent;
@@ -55,6 +57,7 @@ public:
 	Clouds clouds;
 	AccelerationStructures accelerationStructures;
 	RayTracedShadows rayTracedShadows;
+	ParticipatingMedia participatingMedia;
 
 	size_t renderableCount = 0;
 
@@ -83,6 +86,8 @@ private:
 	SlotAllocator instanceBufferAllocator;
 	std::vector<entt::entity> pendingMeshes;  // Meshes awaiting GPU scene allocation.
 	bool drawArgsDirty = false;
+
+	std::unordered_map<entt::entity, Light> lastFrameLights;  // Point lights only.
 
 	// State for capture requests.
 	bool capturePending = false;

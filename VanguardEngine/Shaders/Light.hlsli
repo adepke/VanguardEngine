@@ -18,26 +18,28 @@ struct Light
 	float3 position;
 	LightType type;
 	// Boundary
-	float3 color;  // Combined diffuse and specular.
+	float3 color;  // Combined diffuse and specular. For point lights, this is the irradiance at a distance of 1 meter.
 	float luminance;  // Nits.
 	float3 direction;
-	float padding;
+	float radius;  // Point lights have no effect past this distance, in meters.
+	// Boundary
+	uint4 mediaMask;  // Participating media that can be between a point light and what it lights. One bit per volume.
+	uint changed;  // Whether a point light moved or changed its brightness since the last frame.
+	float3 padding;
 };
 
-float ComputeLightRadius(Light light)
+// Fades to 0 at the radius of the light, needed for clustered light culling. This barely affects anything closer to the light.
+float ComputeLightWindow(Light light, float distance)
 {
-	// #TEMP
-	return 150.f;
+	const float fraction = distance / light.radius;
+	const float window = saturate(1.f - fraction * fraction * fraction * fraction);
+	return window * window;
 }
 
 float ComputeLightAttenuation(Light light, float distance)
 {
-	// Physically correct attenuation for light in a vaccum (does not play well with clustered light culling).
-	//return 1.f / (distance * distance);
-	
-	// Note that this is not physically correct, it's used for improved behavior with clustered light culling.
-	float range = ComputeLightRadius(light);
-	return 1.f - smoothstep(range * 0.75f, range, distance);
+	const float minimumDistance = 0.01f;  // Prevents division by 0.
+	return ComputeLightWindow(light, distance) / max(distance * distance, minimumDistance * minimumDistance);
 }
 
 struct LightSample

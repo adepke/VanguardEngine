@@ -7,6 +7,7 @@
 #include <Rendering/RenderGraphResource.h>
 #include <Rendering/RenderPipeline.h>
 #include <Rendering/Clouds.h>
+#include <Rendering/ParticipatingMedia.h>
 
 #include <entt/entt.hpp>
 
@@ -123,7 +124,8 @@ public:
 	// Everything else that uses the atmosphere depends on these.
 	AtmosphereResources RenderSkyLuts(RenderGraph& graph, RenderResource cameraBuffer, const entt::registry& registry);
 	void Render(RenderGraph& graph, AtmosphereResources atmosphereResources, CloudResources cloudResources, RenderResource cameraBuffer,
-		RenderResource depthStencil, RenderResource outputHDRs, const AccelerationStructureResources& asResources, entt::registry& registry);
+		RenderResource depthStencil, RenderResource outputHDRs, const AccelerationStructureResources& asResources, std::optional<RenderResource> mediaVolume,
+		const std::optional<MediaShadowResources>& mediaShadows, entt::registry& registry);
 	std::pair<RenderResource, RenderResource> RenderEnvironmentMap(RenderGraph& graph, AtmosphereResources atmosphereResources, RenderResource cameraBuffer,
 		entt::registry& registry);
 	// Separated from RenderEnvironmentMap so other systems can contribute to the cube before mipmapping.

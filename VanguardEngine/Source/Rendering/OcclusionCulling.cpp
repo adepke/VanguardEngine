@@ -31,7 +31,7 @@ void OcclusionCulling::Initialize(RenderDevice* inDevice)
 #endif
 }
 
-void OcclusionCulling::Render(RenderGraph& graph, bool cameraFrozen, const RenderResource depthStencilTag)
+RenderResource OcclusionCulling::Render(RenderGraph& graph, bool cameraFrozen, const RenderResource depthStencilTag)
 {
 	const auto [backBufferWidth, backBufferHeight] = graph.GetBackBufferResolution(device);
 	auto hiZMipLevels = GetMipLevels(graph);
@@ -103,6 +103,8 @@ void OcclusionCulling::Render(RenderGraph& graph, bool cameraFrozen, const Rende
 
 	++swapCount;
 	lastFrameHiZ = hiZTag;
+
+	return hiZTag;
 }
 
 RenderResource OcclusionCulling::RenderDebugOverlay(RenderGraph& graph, int mipLevel, const RenderResource cameraBufferTag)

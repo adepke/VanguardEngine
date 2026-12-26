@@ -5,6 +5,7 @@
 #include <Rendering/RenderPipeline.h>
 #include <Rendering/RenderGraphResource.h>
 #include <Rendering/ResourceHandle.h>
+#include <Rendering/ShaderStructs.h>
 
 #include <array>
 #include <optional>
@@ -76,22 +77,9 @@ private:
 
 	static constexpr uint32_t shadowMaxCascades = 4;  // Keep in sync with ShadowMap.hlsli.
 
-	// Describes a cascade as it was last rendered. All units are in kilometers.
-	struct ShadowCascade
-	{
-		XMFLOAT3 right;
-		float size = 0.f;  // 0 if the cascade is unused.
-		XMFLOAT3 up;
-		float padding0;
-		XMFLOAT3 sunDirection;  // Towards the sun.
-		float padding1;
-		XMFLOAT2 center;  // Projected onto right and up.
-		XMFLOAT2 padding2;
-	};
-
 	TextureHandle shadowMap;  // 2D array, one slice per cascade. See ShadowMap.hlsli for the encoding.
 	BufferHandle shadowCascadeBuffer;
-	std::array<ShadowCascade, shadowMaxCascades> shadowCascades;
+	std::array<ShadowCascade, shadowMaxCascades> shadowCascades;  // In kilometers.
 	// Last used cvar values, everything is thrown away if any of these change.
 	uint32_t shadowCascadeCount = 0;
 	uint32_t shadowResolution = 0;

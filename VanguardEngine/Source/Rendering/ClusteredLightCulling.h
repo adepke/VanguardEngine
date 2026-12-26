@@ -7,8 +7,11 @@
 #include <Rendering/RenderGraphResource.h>
 #include <Rendering/RenderPipeline.h>
 #include <Rendering/ShaderStructs.h>
+#include <Rendering/ParticipatingMedia.h>
 
 #include <entt/entt.hpp>
+
+#include <optional>
 
 // #TEMP
 struct MeshResources
@@ -33,7 +36,19 @@ class ClusteredLightCulling
 private:
 	RenderDevice* device = nullptr;
 
-	bool dirty = true;
+	// Everything that the grid and the cluster bounds depend on.
+	struct GridInputs
+	{
+		uint32_t width = 0;
+		uint32_t height = 0;
+		uint32_t froxelSize = 0;
+		float nearPlane = 0.f;
+		float fieldOfView = 0.f;
+
+		bool operator==(const GridInputs&) const = default;
+	};
+
+	GridInputs boundsInputs;  // From when the cluster bounds were last computed.
 	ClusterGrid grid;
 	BufferHandle clusterBounds;
 
@@ -44,8 +59,10 @@ private:
 
 	ResourcePtr<ID3D12CommandSignature> binningIndirectSignature;
 
-	ClusterGrid ComputeGrid(const entt::registry& registry) const;
-	// Needs to be called every time the camera resolution or FOV changes.
+	// Empty if there's no camera.
+	std::optional<GridInputs> GetGridInputs(const entt::registry& registry) const;
+	ClusterGrid ComputeGrid(const GridInputs& inputs) const;
+	// Needs to be called every time the grid inputs change.
 	void ComputeClusterGrid(CommandList& list, const RenderPipelineLayout& boundsLayout, uint32_t cameraBuffer, uint32_t clusterBoundsBuffer) const;
 
 public:
@@ -53,8 +70,7 @@ public:
 
 	void Initialize(RenderDevice* inDevice);
 	const ClusterGrid& GetGrid() const { return grid; }
-	ClusterResources Render(RenderGraph& graph, const entt::registry& registry, RenderResource cameraBuffer, RenderResource depthStencil, RenderResource lightsBuffer, RenderResource instanceBuffer, MeshResources meshResources, RenderResource meshIndirectRenderArgs);
+	ClusterResources Render(RenderGraph& graph, const entt::registry& registry, RenderResource cameraBuffer, RenderResource depthStencil, RenderResource lightsBuffer, RenderResource instanceBuffer, MeshResources meshResources, RenderResource meshIndirectRenderArgs, const std::optional<MediaResources>& media);
 	RenderResource RenderDebugOverlay(RenderGraph& graph, RenderResource lightInfoBuffer, RenderResource clusterVisibilityBuffer);
 
-	void MarkDirty() { dirty = true; };
 };

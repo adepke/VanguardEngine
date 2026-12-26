@@ -16,6 +16,10 @@ struct ClusterGrid
 	float2 padding;
 };
 
+// Light binning dispatches one group per cluster, in rows of this size. Must match ClusteredLightCulling.cpp.
+static const uint clusterBinningDispatchWidth = 64;
+static const uint invalidClusterIndex = 0xFFFFFFFF;
+
 uint ClusterId2Index(uint3 dimensions, uint3 id)
 {
 	return id.x + (dimensions.x * (id.y + dimensions.y * id.z));
@@ -31,7 +35,8 @@ uint3 DrawToClusterId(ClusterGrid grid, Camera camera, float2 positionSS, float 
 	// The last slice extends to infinity, so it contains everything past the end of the grid.
 	const float slice = clamp(FroxelExponentialSlice(-depthViewSpace, camera.nearPlane, grid.inverseLogDepthRatio), 0.f, grid.dimensions.z - 1.f);
 
-	return uint3(positionSS / grid.froxelSize, slice);
+	// The position can be exactly on the edge of the screen.
+	return uint3(min(positionSS / grid.froxelSize, grid.dimensions.xy - 1.f), slice);
 }
 
 #endif  // __CLUSTERS_HLSLI__

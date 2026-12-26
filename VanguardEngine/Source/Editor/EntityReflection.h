@@ -98,6 +98,7 @@ namespace EntityReflection
 		Detail::MakeComponentInfo<CameraComponent, &ComponentProperties::RenderCameraComponent>("Camera"),
 		Detail::MakeComponentInfo<LightComponent, &ComponentProperties::RenderLightComponent>("Light"),
 		Detail::MakeComponentInfo<TimeOfDayComponent, &ComponentProperties::RenderTimeOfDayComponent>("Time of Day"),
-		Detail::MakeComponentInfo<WeatherComponent, &ComponentProperties::RenderWeatherComponent>("Weather")
+		Detail::MakeComponentInfo<WeatherComponent, &ComponentProperties::RenderWeatherComponent>("Weather"),
+		Detail::MakeComponentInfo<ParticipatingMediaComponent, &ComponentProperties::RenderParticipatingMediaComponent>("Participating Media")
 	};
 }

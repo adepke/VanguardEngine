@@ -5,6 +5,7 @@
 
 #include "Constants.hlsli"
 #include "Geometry.hlsli"
+#include "Volumetrics/ShadowCascades.hlsli"
 
 // Cascaded Beer shadow maps for clouds. Each texel is a ray traveling from the sun down through the cloud layer:
 //   R: front depth, distance from the top of the cloud layer to the first cloud, kilometers.
@@ -12,21 +13,9 @@
 //   B: total optical depth.
 // Depth is relative to the top of the layer instead of a light space plane, since R11G11B10 doesn't have the
 // precision for plane-relative depth in the larger cascades.
+// The cascades are in kilometers.
 
 static const uint cloudShadowMaxCascades = 4;  // Keep in sync with Clouds.h.
-
-// Describes a cascade as it was last rendered, which is not necessarily this frame. All units are in kilometers.
-struct CloudShadowCascade
-{
-	float3 right;
-	float size;  // Width of the entire cascade. 0 if the cascade is unused.
-	float3 up;
-	float padding0;
-	float3 sunDirection;  // Towards the sun.
-	float padding1;
-	float2 center;  // Projected onto right and up.
-	float2 padding2;
-};
 
 float EvaluateBeerShadow(float3 shadow, float receiverDepth)
 {
@@ -60,25 +49,21 @@ float SampleCloudShadowCascade(Texture2DArray<float3> shadowMap, uint cascadeInd
 // Returns the transmittance from the position towards the sun, only considering clouds. Position is in atmosphere space.
 // The sun direction is intentionally not an input, since cascades must be sampled with the direction they were rendered with.
 // Outputs the finest cascade used, which is cloudShadowMaxCascades if the position is outside of the map.
-float SampleCloudShadow(Texture2DArray<float3> shadowMap, StructuredBuffer<CloudShadowCascade> cascades, float3 position,
+float SampleCloudShadow(Texture2DArray<float3> shadowMap, StructuredBuffer<ShadowCascade> cascades, float3 position,
 	float outsideTransmittance, out uint finestCascade)
 {
-	const float blendRegion = 0.1f;  // Outer fraction of each cascade that blends into the next.
-
 	float transmittance = 0.f;
 	float remainingWeight = 1.f;
 	finestCascade = cloudShadowMaxCascades;
 
 	for (uint i = 0; i < cloudShadowMaxCascades && remainingWeight > 0.f; ++i)
 	{
-		const CloudShadowCascade cascade = cascades[i];
+		const ShadowCascade cascade = cascades[i];
 		if (cascade.size <= 0.f)
 			break;
 
-		// Normalized to [-1, 1] within the cascade.
-		const float2 planePosition = (float2(dot(position, cascade.right), dot(position, cascade.up)) - cascade.center) * 2.f / cascade.size;
-		const float edgeDistance = 1.f - max(abs(planePosition.x), abs(planePosition.y));
-		const float weight = saturate(edgeDistance / blendRegion);
+		const float2 cascadePosition = GetShadowCascadePosition(cascade, position);
+		const float weight = GetShadowCascadeWeight(cascadePosition);
 		if (weight <= 0.f)
 			continue;
 
@@ -86,7 +71,7 @@ float SampleCloudShadow(Texture2DArray<float3> shadowMap, StructuredBuffer<Cloud
 		float2 topIntersect;
 		RaySphereIntersectionPrecise(position, cascade.sunDirection, planetCenter, -planetCenter.z + cloudLayerTop, topIntersect);
 
-		transmittance += remainingWeight * weight * SampleCloudShadowCascade(shadowMap, i, planePosition * 0.5f + 0.5f, topIntersect.y);
+		transmittance += remainingWeight * weight * SampleCloudShadowCascade(shadowMap, i, cascadePosition * 0.5f + 0.5f, topIntersect.y);
 		remainingWeight *= 1.f - weight;
 		finestCascade = min(finestCascade, i);
 	}
