@@ -282,6 +282,7 @@ BufferHandle Renderer::CreateLightBuffer(const entt::registry& registry)
 
 	const auto lightView = registry.view<const TransformComponent, const LightComponent>();
 	const auto viewSize = std::max(lightView.size_hint(), 1ull);  // Prevent a zero-sized buffer from being created.
+	const float lightCutoff = *CvarGet("lightCutoff", float);
 
 	BufferDescription lightBufferDescription;
 	lightBufferDescription.updateRate = ResourceFrequency::Dynamic;
@@ -314,7 +315,7 @@ BufferHandle Renderer::CreateLightBuffer(const entt::registry& registry)
 			.color = { light.color.x * intensity, light.color.y * intensity, light.color.z * intensity },
 			.luminance = 1.f,  // #TEMP
 			.direction = directionUnpacked,
-			.radius = std::max(light.radius, 0.01f)
+			.radius = light.ComputeRadius(lightCutoff)
 		};
 
 		if (light.type == LightType::Point)
@@ -385,6 +386,7 @@ void Renderer::Initialize(std::unique_ptr<WindowFrame>&& inWindow, std::unique_p
 	CvarCreate("exposure", "Linear scene exposure multiplier applied before tone mapping", 10.0f);
 	// Keep in sync with ToneMapping.hlsli
 	CvarCreate("toneMapper", "Selects the tone mapping operator (0=disabled, 1=ACES Hill, 2=ACES Narkowicz, 3=AgX, 4=Khronos PBR Neutral, 5=Reinhard)", 3);
+	CvarCreate("lightCutoff", "Irradiance where point lights fade out completely, which determines their range. Lower values reach further, but are more expensive", 0.01f);
 	CvarCreate("referenceGridEnabled", "Controls if the reference grid is visible", 0);
 	
 	window = std::move(inWindow);

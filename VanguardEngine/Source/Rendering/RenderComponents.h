@@ -9,6 +9,8 @@
 // #TODO: Huge header leakage for serialization, json_fwd doesn't help here either.
 #include <json.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <vector>
 
 struct PrimitiveOffset
@@ -78,14 +80,21 @@ enum class LightType
 
 struct LightComponent
 {
-	// Scenes from before intensity and radius were added don't have them, so fall back to the defaults.
-	NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(LightComponent, type, color, intensity, radius);
+	// Scenes from before intensity was added don't have it, so fall back to the default.
+	NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(LightComponent, type, color, intensity);
 
 	LightType type = LightType::Point;
 	XMFLOAT3 color = { 1.f, 1.f, 1.f };
 	// Point lights only.
 	float intensity = 100.f;  // Irradiance at a distance of 1 meter, falls off with the squared distance.
-	float radius = 50.f;  // The light fades out completely at this distance, in meters.
+
+	// Distance where the irradiance of a point light falls to the cutoff, in meters. The light fades out completely there.
+	float ComputeRadius(float cutoff) const
+	{
+		// Use the brightest channel instead of the luminance, otherwise blue lights would end too early.
+		const float irradiance = std::max({ color.x, color.y, color.z, 0.f }) * intensity;
+		return std::max(std::sqrt(irradiance / std::max(cutoff, 1e-6f)), 0.01f);
+	}
 };
 
 enum class TimeOfDayAnimation

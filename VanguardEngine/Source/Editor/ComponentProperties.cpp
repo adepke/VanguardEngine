@@ -1,6 +1,7 @@
 // Copyright (c) 2019-2022 Andrew Depke
 
 #include <Editor/ComponentProperties.h>
+#include <Core/ConsoleVariable.h>
 
 #include <imgui.h>
 
@@ -110,7 +111,7 @@ bool ComponentProperties::RenderLightComponent(LightComponent& component, entt::
 	if (component.type == LightType::Point)
 	{
 		changed |= ImGui::DragFloat("Intensity", &component.intensity, 1.f, 0.f, 1000000.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		changed |= ImGui::DragFloat("Radius", &component.radius, 0.25f, 0.01f, 10000.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::LabelText("Range", "%.2f m", component.ComputeRadius(*CvarGet("lightCutoff", float)));
 	}
 
 	return changed;
