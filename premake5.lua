@@ -22,6 +22,7 @@ function IncludeThirdParty()
 	includedirs "VanguardEngine/ThirdParty/spdlog/include"
 	includedirs "VanguardEngine/ThirdParty/meshoptimizer/src"
 	includedirs "VanguardEngine/ThirdParty/sqlite"
+	includedirs "VanguardEngine/ThirdParty/etcpak"
 end
 
 function LinkThirdParty()
@@ -42,6 +43,7 @@ function LinkThirdParty()
 	links "WinPixEventRuntime"
 	links "meshoptimizer"
 	links "sqlite"
+	links "etcpak"
 end
 
 function RunThirdParty()
@@ -53,6 +55,7 @@ function RunThirdParty()
 	include "VanguardEngine/ThirdParty/spdlog"
 	include "VanguardEngine/ThirdParty/meshoptimizer"
 	include "VanguardEngine/ThirdParty/sqlite"
+	include "VanguardEngine/ThirdParty/etcpak"
 end
 
 workspace "Vanguard"
