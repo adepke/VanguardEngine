@@ -5,9 +5,9 @@
 #include <Editor/Editor.h>  // Careful with this include.
 
 #include <spdlog/sinks/base_sink.h>
-#include <spdlog/details/null_mutex.h>
 
 #include <limits>
+#include <mutex>
 
 template <typename Mutex>
 class TracySink : public spdlog::sinks::base_sink<Mutex>
@@ -40,8 +40,8 @@ protected:
 	virtual void flush_() override {}
 };
 
-// Tracy will handle multi-threaded messages internally.
-using TracySink_mt = TracySink<spdlog::details::null_mutex>;
+// Tracy handles multi-threaded messages internally, but the sink's formatter isn't thread safe.
+using TracySink_mt = TracySink<std::mutex>;
 
 template <typename Mutex>
 class EditorSink : public spdlog::sinks::base_sink<Mutex>

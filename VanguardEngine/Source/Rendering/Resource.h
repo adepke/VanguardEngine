@@ -59,6 +59,7 @@ struct TextureDescription
 	DXGI_FORMAT format;
 	bool mipMapping = false;  // Enables support for multiple mip levels, does not automatically generate mips.
 	bool array = false;  // Determines if this texture is 3D or an array, depth must be >0. Texture cubes must be arrays.
+	uint32_t mipLevels = 0;  // Explicit mip count for textures with mips provided by the CPU. If 0, determined by mipMapping.
 };
 
 struct BufferComponent

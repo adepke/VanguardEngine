@@ -87,6 +87,8 @@ public:
 
 	auto* Native() const noexcept { return device.Get(); }
 
+	VideoMemoryInfo QueryVideoMemory() const { return renderAdapter.QueryVideoMemory(); }
+
 	// Logs various data about the device's feature support. Not needed in optimized builds.
 	void CheckFeatureSupport();
 

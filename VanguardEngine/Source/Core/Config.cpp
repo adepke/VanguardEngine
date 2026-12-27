@@ -62,5 +62,6 @@ namespace Config
 		materialsPath = engineRootPath / engineConfig["MaterialsPath"].get<std::string>();
 		utilitiesPath = engineRootPath / engineConfig["UtilitiesPath"].get<std::string>();
 		scenesPath = engineRootPath / engineConfig["ScenesPath"].get<std::string>();
+		cachePath = engineRootPath / engineConfig["CachePath"].get<std::string>();
 	}
 }

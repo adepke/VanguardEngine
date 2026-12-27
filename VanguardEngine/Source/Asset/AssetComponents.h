@@ -16,3 +16,7 @@ struct AssetComponent
 	std::filesystem::path relativePath;
 	std::filesystem::path absolutePath = {};  // Prefer relative.
 };
+
+// Tag for entities with an asset that failed to load, so that it isn't attempted again.
+// Do not serialize this component, it only describes the current session.
+struct AssetFailedComponent {};

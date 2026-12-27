@@ -5,11 +5,13 @@
 #include <Rendering/RenderComponents.h>
 
 #include <filesystem>
+#include <optional>
 
 class RenderDevice;
 class MeshFactory;
 
 namespace AssetLoader
 {
-	MeshComponent LoadMesh(RenderDevice& device, MeshFactory& factory, const std::filesystem::path& path);
+	// Returns nothing if the asset failed to load.
+	std::optional<MeshComponent> LoadMesh(RenderDevice& device, MeshFactory& factory, const std::filesystem::path& path);
 }

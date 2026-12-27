@@ -103,6 +103,10 @@ public:
 	void Write(BufferHandle target, const std::vector<uint8_t>& source, size_t targetOffset = 0);
 	void Write(TextureHandle target, const std::vector<uint8_t>& source);
 
+	// Writes every mip level of a 2D texture. The source has all mips from largest to smallest, tightly packed. Supports
+	// block compressed formats.
+	void WriteMips(TextureHandle target, const std::vector<uint8_t>& source);
+
 	// Maps a readback buffer and copies its contents into output.
 	void Read(BufferHandle source, std::vector<uint8_t>& output);
 

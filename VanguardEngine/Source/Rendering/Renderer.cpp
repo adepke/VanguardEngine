@@ -26,6 +26,9 @@
 #include <optional>
 #include <execution>
 
+// Limits how many mesh subsets can exist in the GPU scene.
+constexpr size_t maxObjectSlots = 1024 * 1024;
+
 void Renderer::CreateRootSignature()
 {
 	VGScopedCPUStat("Create Indirect Root Signature");
@@ -384,12 +387,9 @@ void Renderer::Initialize(std::unique_ptr<WindowFrame>&& inWindow, std::unique_p
 	CvarCreate("toneMapper", "Selects the tone mapping operator (0=disabled, 1=ACES Hill, 2=ACES Narkowicz, 3=AgX, 4=Khronos PBR Neutral, 5=Reinhard)", 3);
 	CvarCreate("referenceGridEnabled", "Controls if the reference grid is visible", 0);
 	
-	constexpr size_t maxVertices = 64 * 1024 * 1024;
-	constexpr size_t maxObjectSlots = 1024 * 1024;
-
 	window = std::move(inWindow);
 	device = std::move(inDevice);
-	meshFactory = std::make_unique<MeshFactory>(device.get(), maxVertices, maxVertices);
+	meshFactory = std::make_unique<MeshFactory>(device.get());
 	materialFactory = std::make_unique<MaterialFactory>(device.get(), 1024 * 8);
 	renderGraphResources.SetDevice(device.get());
 
@@ -470,7 +470,7 @@ void Renderer::Initialize(std::unique_ptr<WindowFrame>&& inWindow, std::unique_p
 		.updateRate = ResourceFrequency::Static,
 		.bindFlags = BindFlag::ShaderResource | BindFlag::UnorderedAccess,
 		.accessFlags = AccessFlag::CPUWrite,
-		.size = 1024 * 1024 * 8,
+		.size = maxObjectSlots,  // One draw per object slot.
 		.stride = sizeof(MeshIndirectArgument),
 		.uavCounter = true
 	}, VGText("Mesh indirect render argument buffer"));
@@ -517,7 +517,7 @@ void Renderer::Render(entt::registry& registry)
 	auto& meshCullPass = graph.AddPass("Mesh Culling Pass", ExecutionQueue::Compute);
 	auto meshIndirectCulledRenderArgsTag = meshCullPass.Create(TransientBufferDescription{
 		.updateRate = ResourceFrequency::Static,  // Need unordered-access.
-		.size = 1024 * 1024 * 8,
+		.size = maxObjectSlots,  // Must match the source buffer, which is copied here when culling is disabled.
 		.stride = sizeof(MeshIndirectArgument),
 		.uavCounter = true
 	}, VGText("Mesh indirect culled render argument buffer"));
@@ -946,6 +946,11 @@ void Renderer::Render(entt::registry& registry)
 
 	if (capturePending)
 	{
+		// The editor metrics aren't available in headless, so report memory here.
+		const auto videoMemory = device->QueryVideoMemory();
+		VGLog(logRendering, "Video memory: {} MiB used, {} MiB budget, {} MiB capacity.",
+			videoMemory.usage / (1024 * 1024), videoMemory.budget / (1024 * 1024), videoMemory.capacity / (1024 * 1024));
+
 		// Lists executed, now safe the resolve.
 		const auto pngBytes = TextureCapture::Resolve(*device, pendingCapture);
 		lastCaptureSucceeded = TextureCapture::WritePngFile(capturePath, pngBytes);

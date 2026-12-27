@@ -423,8 +423,7 @@ void EditorUI::DrawConsole(entt::registry& registry, const ImVec2& min, const Im
 		ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0);
 
 		// Limit the height.
-		constexpr auto heightMax = 220.f;
-		const auto height = std::min(max.y - min.y, heightMax);
+		const auto height = std::min(max.y - min.y, consoleHistoryHeight);
 		windowMax.y = windowMin.y + height;
 
 		constexpr auto frameColor = IM_COL32(20, 20, 20, 238);
@@ -436,6 +435,8 @@ void EditorUI::DrawConsole(entt::registry& registry, const ImVec2& min, const Im
 		if (ImGui::BeginChildFrame(ImGui::GetID("Console History"), { windowMax.x - windowMin.x, height }, ImGuiWindowFlags_NoMove))
 		{
 			auto* window = ImGui::GetCurrentWindow();
+
+			std::scoped_lock lock{ consoleMutex };
 
 			ImGui::SetWindowFontScale(0.8f);
 			for (const auto& message : consoleMessages)
@@ -458,7 +459,7 @@ void EditorUI::DrawConsole(entt::registry& registry, const ImVec2& min, const Im
 		ImGui::PopStyleColor();
 		ImGui::PopStyleVar();
 
-		const auto inputBoxSize = 25.f;
+		const auto inputBoxSize = consoleInputHeight;
 
 		static char buffer[256] = { 0 };  // Input box text buffer.
 
@@ -621,6 +622,8 @@ void EditorUI::DrawConsole(entt::registry& registry, const ImVec2& min, const Im
 				if (ExecuteCommand(buffer))
 				{
 					buffer[0] = '\0';  // Clear the field.
+
+					std::scoped_lock lock{ consoleMutex };
 					needsScrollUpdate = true;
 				}
 			}
@@ -717,6 +720,7 @@ void EditorUI::Update(RenderDevice& device, entt::registry& registry)
 		Renderer::Get().window->SetSize(width, height, fullscreen);
 	}
 
+	UpdateVideoMemory(device);
 	FlushPendingSave(device, registry);
 }
 
@@ -1272,6 +1276,50 @@ void EditorUI::DrawSceneToolbar(const ImVec2& viewportMin, const ImVec2& viewpor
 	ImGui::PopStyleVar();
 }
 
+void EditorUI::UpdateVideoMemory(const RenderDevice& device)
+{
+	videoMemory = device.QueryVideoMemory();
+
+	// Compare against the budget instead of the capacity, since paging starts as soon as we go over budget.
+	const bool overBudget = videoMemory.usage > videoMemory.budget;
+	if (overBudget == videoMemoryWarning)
+	{
+		videoMemoryWarningTimer = 0.f;
+		return;
+	}
+
+	// The budget can briefly drop, so only change the warning if this lasts. Clamp the delta so that a single long
+	// frame, such as one loading a model, isn't enough.
+	videoMemoryWarningTimer += std::min(ImGui::GetIO().DeltaTime, 0.1f);
+	if (videoMemoryWarningTimer >= 1.f)
+	{
+		videoMemoryWarning = overBudget;
+		videoMemoryWarningTimer = 0.f;
+	}
+}
+
+void EditorUI::DrawVideoMemoryWarning(const ImVec2& viewportMin, const ImVec2& viewportMax)
+{
+	if (!videoMemoryWarning)
+		return;
+
+	const float padding = 12.f;  // Matches the scene toolbar's viewport inset.
+
+	// The console covers the top of the scene, so sit beneath it.
+	float top = viewportMin.y + padding;
+	if (consoleOpen)
+	{
+		top += std::min(viewportMax.y - viewportMin.y, consoleHistoryHeight) + consoleInputHeight;
+	}
+
+	constexpr auto gigabyte = 1024.f * 1024.f * 1024.f;
+
+	ImGui::SetCursorPos({ viewportMin.x + padding, top });
+	ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 64, 64, 255));
+	ImGui::Text("VRAM over budget: %.1f / %.1f GB", videoMemory.usage / gigabyte, videoMemory.budget / gigabyte);
+	ImGui::PopStyleColor();
+}
+
 void EditorUI::DrawMaterialLoadingBanner(const ImVec2& viewportMin, const ImVec2& viewportMax)
 {
 	// Display how many materials are pending load, if any.
@@ -1534,6 +1582,7 @@ void EditorUI::DrawScene(RenderDevice* device, entt::registry& registry, Texture
 		}
 
 		DrawMaterialLoadingBanner(viewportMin, viewportMax);
+		DrawVideoMemoryWarning(viewportMin, viewportMax);
 
 		ImGui::SetCursorPos(viewportMin);
 		DrawConsole(registry, sceneViewportMin, sceneViewportMax);
@@ -1808,7 +1857,7 @@ entt::entity EditorUI::CreateModelEntity(entt::registry& registry, const std::fi
 	registry.emplace<NameComponent>(entity, modelPath.stem().string());
 	registry.emplace<TransformComponent>(entity, transform);
 	registry.emplace<AssetComponent>(entity, modelPath);
-	registry.emplace<MeshComponent>(entity, AssetManager::Get().LoadModel(modelPath));
+	AssetManager::Get().ResolveMesh(registry, entity);
 
 	return entity;
 }
@@ -2128,6 +2177,18 @@ void EditorUI::DrawMetrics(RenderDevice* device, float frameTimeMs)
 			ImGui::Separator();
 			ImGui::Text("GPU Memory");
 
+			constexpr auto gigabyte = 1024.f * 1024.f * 1024.f;
+			const auto usedFraction = videoMemory.budget > 0 ? (float)videoMemory.usage / videoMemory.budget : 0.f;
+
+			char usageText[64];
+			std::snprintf(usageText, std::size(usageText), "%.2f / %.2f GB", videoMemory.usage / gigabyte, videoMemory.budget / gigabyte);
+
+			const auto barColor = usedFraction > 1.f ? IM_COL32(200, 40, 40, 255) : ImGui::GetColorU32(ImGuiCol_PlotHistogram);
+			ImGui::PushStyleColor(ImGuiCol_PlotHistogram, barColor);
+			ImGui::ProgressBar(std::min(usedFraction, 1.f), { -1.f, 0.f }, usageText);
+			ImGui::PopStyleColor();
+
+			ImGui::Text("Card capacity: %.2f GB", videoMemory.capacity / gigabyte);
 			ImGui::Text("Buffers (%u objects): %.2f MB", memoryInfo.bufferCount, memoryInfo.bufferBytes / (1024.f * 1024.f));
 			ImGui::Text("Textures (%u objects): %.2f MB", memoryInfo.textureCount, memoryInfo.textureBytes / (1024.f * 1024.f));
 		}
@@ -2391,6 +2452,8 @@ void EditorUI::DrawRenderVisualizer(RenderDevice* device, ClusteredLightCulling&
 
 void EditorUI::AddConsoleMessage(const std::string& message)
 {
+	std::scoped_lock lock{ consoleMutex };
+
 	consoleMessages.push_back(message);
 
 	if (consoleFullyScrolled)

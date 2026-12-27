@@ -3,5 +3,6 @@
   "FontsPath": "Assets/Fonts",
   "MaterialsPath": "Assets/Materials",
   "UtilitiesPath": "Assets/Utilities",
-  "ScenesPath": "Assets/Scenes"
+  "ScenesPath": "Assets/Scenes",
+  "CachePath": "Cache"
 }

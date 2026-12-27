@@ -111,7 +111,7 @@ void SetupDefaultScene()
 		registry.emplace<NameComponent>(entity, "Helmet");
 		registry.emplace<TransformComponent>(entity, transform);
 		registry.emplace<AssetComponent>(entity, path);
-		registry.emplace<MeshComponent>(entity, AssetManager::Get().LoadModel(path));
+		AssetManager::Get().ResolveMesh(registry, entity);
 
 		return entity;
 	};
@@ -123,7 +123,7 @@ void SetupDefaultScene()
 		registry.emplace<NameComponent>(entity, "Sponza");
 		registry.emplace<TransformComponent>(entity, transform);
 		registry.emplace<AssetComponent>(entity, path);
-		registry.emplace<MeshComponent>(entity, AssetManager::Get().LoadModel(path));
+		AssetManager::Get().ResolveMesh(registry, entity);
 
 		return entity;
 	};
@@ -135,7 +135,7 @@ void SetupDefaultScene()
 		registry.emplace<NameComponent>(entity, "Bistro");
 		registry.emplace<TransformComponent>(entity, transform);
 		registry.emplace<AssetComponent>(entity, path);
-		registry.emplace<MeshComponent>(entity, AssetManager::Get().LoadModel(path));
+		AssetManager::Get().ResolveMesh(registry, entity);
 
 		return entity;
 	};
@@ -152,7 +152,7 @@ void SetupDefaultScene()
 		registry.emplace<NameComponent>(entity, "Terrain");
 		registry.emplace<TransformComponent>(entity, transform);
 		registry.emplace<AssetComponent>(entity, path);
-		registry.emplace<MeshComponent>(entity, AssetManager::Get().LoadModel(path));
+		AssetManager::Get().ResolveMesh(registry, entity);
 
 		return entity;
 	};
@@ -166,7 +166,7 @@ void SetupDefaultScene()
 		registry.emplace<NameComponent>(entity, "San Miguel");
 		registry.emplace<TransformComponent>(entity, transform);
 		registry.emplace<AssetComponent>(entity, path);
-		registry.emplace<MeshComponent>(entity, AssetManager::Get().LoadModel(path));
+		AssetManager::Get().ResolveMesh(registry, entity);
 
 		return entity;
 	};
@@ -180,7 +180,7 @@ void SetupDefaultScene()
 		registry.emplace<NameComponent>(entity, "Sphere");
 		registry.emplace<TransformComponent>(entity, transform);
 		registry.emplace<AssetComponent>(entity, path);
-		registry.emplace<MeshComponent>(entity, AssetManager::Get().LoadModel(path));
+		AssetManager::Get().ResolveMesh(registry, entity);
 
 		return entity;
 	};
@@ -236,7 +236,7 @@ void SetupDefaultScene()
 	//});
 
 	const auto helmetPath = Config::shadersPath / "../Assets/Models/DamagedHelmet/HelmetTangents.glb";
-	const auto helmetMesh = AssetManager::Get().LoadModel(helmetPath);
+	AssetManager::Get().LoadModel(helmetPath);
 	int perAxis = 0;
 	float spacing = 50.f;
 	for (int i = 0; i < perAxis; i++)
@@ -258,7 +258,7 @@ void SetupDefaultScene()
 				const auto entity = registry.create();
 				registry.emplace<TransformComponent>(entity, transform);
 				registry.emplace<AssetComponent>(entity, helmetPath);
-				registry.emplace<MeshComponent>(entity, helmetMesh);
+				AssetManager::Get().ResolveMesh(registry, entity);
 			}
 		}
 	}

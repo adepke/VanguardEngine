@@ -24,7 +24,7 @@ void RenderUtils::Initialize(RenderDevice* inDevice)
 
 	// #TODO: Generate blue noise instead of loading from a file.
 	// #TODO: Fix format, we only need single channel, probably 16 bit precision.
-	blueNoise = AssetLoader::LoadTexture(*device, Config::utilitiesPath / "BlueNoise128.png", false);
+	blueNoise = AssetLoader::LoadTextureFile(*device, Config::utilitiesPath / "BlueNoise128.png", false);
 }
 
 void RenderUtils::Destroy()

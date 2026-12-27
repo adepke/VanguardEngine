@@ -163,8 +163,9 @@ AccelerationStructureResources AccelerationStructures::Render(RenderGraph& graph
 	size_t scratchBytes = 0;
 
 	// First pass: create BLASes for geometry we haven't seen before. One per unique mesh subset.
-	auto meshView = registry.view<const TransformComponent, const MeshComponent>();
-	meshView.each([&](entt::entity entity, const TransformComponent& transform, const MeshComponent& mesh)
+	// Only includes meshes in the GPU scene, same as draws. A mesh has no slot if the instance buffer is full.
+	auto meshView = registry.view<const TransformComponent, const MeshComponent, const GpuSlotComponent>();
+	meshView.each([&](entt::entity entity, const TransformComponent& transform, const MeshComponent& mesh, const GpuSlotComponent& slot)
 	{
 		for (const auto& subset : mesh.subsets)
 		{
@@ -227,12 +228,8 @@ AccelerationStructureResources AccelerationStructures::Render(RenderGraph& graph
 
 	// Second pass: gather TLAS instances, one per subset. Every subset has a BLAS in the cache by now.
 	std::vector<D3D12_RAYTRACING_INSTANCE_DESC> instances;
-	meshView.each([&](entt::entity entity, const TransformComponent& transform, const MeshComponent& mesh)
+	meshView.each([&](entt::entity entity, const TransformComponent& transform, const MeshComponent& mesh, const GpuSlotComponent& slot)
 	{
-		// Store the GPU scene slot so hit shaders can look up per-object data directly.
-		VGAssert(registry.all_of<GpuSlotComponent>(entity), "Entity must has GPU scene setup before acceleration structure building.");
-		const auto slot = registry.get<GpuSlotComponent>(entity);
-
 		const auto entityMatrix = BuildObjectWorldMatrix(transform);
 
 		for (size_t subsetIndex = 0; subsetIndex < mesh.subsets.size(); ++subsetIndex)
@@ -252,7 +249,7 @@ AccelerationStructureResources AccelerationStructures::Render(RenderGraph& graph
 				}
 			}
 
-			// One GPU scene slot per subset, matching the draw path's batch ids.
+			// One GPU scene slot per subset, matching the draw path's batch ids. Lets hit shaders look up per-object data directly.
 			instance.InstanceID = slot.baseSlot + (UINT)subsetIndex;
 			instance.InstanceMask = 0xFF;  // Could reserve a bit for "casts shadows" or such?
 			instance.InstanceContributionToHitGroupIndex = 0;  // Unused with inline ray tracing.

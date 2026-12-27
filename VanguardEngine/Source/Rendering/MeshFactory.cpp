@@ -2,6 +2,7 @@
 
 #include <Rendering/MeshFactory.h>
 #include <Rendering/Device.h>
+#include <Utility/AlignedSize.h>
 
 #include <string>
 #include <limits>
@@ -20,16 +21,102 @@ uint32_t SearchVertexChannel(const std::string& name)
 	return std::numeric_limits<uint32_t>::max();
 }
 
-PrimitiveOffset MeshFactory::AllocateMesh(const std::vector<uint8_t>& vertexPositionData, const std::vector<uint8_t>& vertexExtraData,
+// The render graph reads vertex data in this exact state. It has to match, see ReserveGeometryBuffer().
+constexpr auto vertexBufferState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+constexpr auto indexBufferState = D3D12_RESOURCE_STATE_INDEX_BUFFER;
+
+constexpr size_t initialGeometryBufferBytes = 16 * 1024 * 1024;
+constexpr size_t geometryBufferAlignment = 64 * 1024;
+// Offsets into these buffers and the index buffer view size are all 32 bit.
+constexpr size_t maxGeometryBufferBytes = 4ull * 1024 * 1024 * 1024 - geometryBufferAlignment;
+
+BufferHandle MeshFactory::CreateGeometryBuffer(size_t bytes, uint32_t bindFlags, D3D12_RESOURCE_STATES state, const std::wstring_view name)
+{
+	const auto buffer = device->GetResourceManager().Create(BufferDescription{
+		.updateRate = ResourceFrequency::Static,
+		.bindFlags = bindFlags,
+		.accessFlags = AccessFlag::CPUWrite,
+		.size = bytes / sizeof(uint32_t),
+		.stride = sizeof(uint32_t)  // Indexed by 32 bit chunks. Floats for vertices, usually.
+	}, name);
+
+	if (device->GetResourceManager().Valid(buffer))
+	{
+		device->GetDirectList().TransitionBarrier(buffer, state);
+		device->GetDirectList().FlushBarriers();
+	}
+
+	return buffer;
+}
+
+bool MeshFactory::ReserveGeometryBuffer(BufferHandle& buffer, size_t usedBytes, size_t requiredBytes, const std::wstring_view name)
+{
+	auto& resourceManager = device->GetResourceManager();
+
+	const auto description = resourceManager.Get(buffer).description;
+	const auto currentBytes = description.size * description.stride;
+	if (requiredBytes <= currentBytes)
+	{
+		return true;
+	}
+
+	if (requiredBytes > maxGeometryBufferBytes)
+	{
+		VGLogError(logRendering, "{} needs {} MiB, which is over the {} MiB limit.", name, requiredBytes / (1024 * 1024), maxGeometryBufferBytes / (1024 * 1024));
+		return false;
+	}
+
+	const auto newBytes = std::min(AlignedSize(std::max(requiredBytes, currentBytes + currentBytes / 2), geometryBufferAlignment), maxGeometryBufferBytes);
+	const auto state = resourceManager.Get(buffer).state;
+
+	const auto newBuffer = CreateGeometryBuffer(newBytes, description.bindFlags, D3D12_RESOURCE_STATE_COPY_DEST, name);
+	if (!resourceManager.Valid(newBuffer))
+	{
+		return false;
+	}
+
+	VGLog(logRendering, "Growing {} from {} MiB to {} MiB.", name, currentBytes / (1024 * 1024), newBytes / (1024 * 1024));
+
+	auto& list = device->GetDirectList();
+
+	if (usedBytes > 0)
+	{
+		list.TransitionBarrier(buffer, D3D12_RESOURCE_STATE_COPY_SOURCE);
+		list.FlushBarriers();
+		list.Native()->CopyBufferRegion(resourceManager.Get(newBuffer).Native(), 0, resourceManager.Get(buffer).Native(), 0, usedBytes);
+	}
+
+	// Meshes can be loaded by the editor while the render graph is recording. Passes that already recorded this frame still
+	// use the old buffer, but the direct list is submitted ahead of them. So the old buffer needs to outlive this frame,
+	// and needs to be in the state it was in at the start of the frame. This is the same as the state that's tracked at this
+	// point in recording, since these buffers always return to a single state.
+	list.TransitionBarrier(buffer, state);
+	list.TransitionBarrier(newBuffer, state);
+	list.FlushBarriers();
+	resourceManager.AddFrameResource(device->GetFrameIndex(), buffer);
+
+	buffer = newBuffer;
+
+	return true;
+}
+
+std::optional<PrimitiveOffset> MeshFactory::AllocateMesh(const std::vector<uint8_t>& vertexPositionData, const std::vector<uint8_t>& vertexExtraData,
 	const std::vector<uint8_t>& indexData)
 {
+	if (!ReserveGeometryBuffer(vertexPositionBuffer, vertexPositionOffset, vertexPositionOffset + vertexPositionData.size(), VGText("Vertex position buffer")) ||
+		!ReserveGeometryBuffer(vertexExtraBuffer, vertexExtrasOffset, vertexExtrasOffset + vertexExtraData.size(), VGText("Vertex extra attributes buffer")) ||
+		!ReserveGeometryBuffer(indexBuffer, indexOffset, indexOffset + indexData.size(), VGText("Index buffer")))
+	{
+		return std::nullopt;
+	}
+
 	device->GetResourceManager().Write(vertexPositionBuffer, vertexPositionData, vertexPositionOffset);
 	device->GetResourceManager().Write(vertexExtraBuffer, vertexExtraData, vertexExtrasOffset);
 	device->GetResourceManager().Write(indexBuffer, indexData, indexOffset);
 
-	device->GetDirectList().TransitionBarrier(vertexPositionBuffer, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-	device->GetDirectList().TransitionBarrier(vertexExtraBuffer, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-	device->GetDirectList().TransitionBarrier(indexBuffer, D3D12_RESOURCE_STATE_INDEX_BUFFER);
+	device->GetDirectList().TransitionBarrier(vertexPositionBuffer, vertexBufferState);
+	device->GetDirectList().TransitionBarrier(vertexExtraBuffer, vertexBufferState);
+	device->GetDirectList().TransitionBarrier(indexBuffer, indexBufferState);
 	device->GetDirectList().FlushBarriers();
 
 	auto result = PrimitiveOffset{
@@ -45,30 +132,16 @@ PrimitiveOffset MeshFactory::AllocateMesh(const std::vector<uint8_t>& vertexPosi
 	return result;
 }
 
-MeshFactory::MeshFactory(RenderDevice* inDevice, size_t maxVertices, size_t maxIndices)
+MeshFactory::MeshFactory(RenderDevice* inDevice)
 {
 	VGScopedCPUStat("Create Mesh Factory");
 
 	device = inDevice;
 
-	BufferDescription vertexDescription{};
-	vertexDescription.size = maxVertices;
-	vertexDescription.stride = sizeof(float);  // Indexed by 32 bit chunks (floats, usually).
-	vertexDescription.updateRate = ResourceFrequency::Static;
-	vertexDescription.bindFlags = BindFlag::ShaderResource;
-	vertexDescription.accessFlags = AccessFlag::CPUWrite;
-	vertexPositionBuffer = device->GetResourceManager().Create(vertexDescription, VGText("Vertex position buffer"));
-
-	vertexDescription.size *= 8;  // One attribute per element, so increase the size a bit.
-	vertexExtraBuffer = device->GetResourceManager().Create(vertexDescription, VGText("Vertex extra attributes buffer"));
-
-	BufferDescription indexDescription{};
-	indexDescription.size = maxIndices;
-	indexDescription.stride = sizeof(uint32_t);
-	indexDescription.updateRate = ResourceFrequency::Static;
-	indexDescription.bindFlags = BindFlag::IndexBuffer;
-	indexDescription.accessFlags = AccessFlag::CPUWrite;
-	indexBuffer = device->GetResourceManager().Create(indexDescription, VGText("Index buffer"));
+	// These grow on demand.
+	vertexPositionBuffer = CreateGeometryBuffer(initialGeometryBufferBytes, BindFlag::ShaderResource, vertexBufferState, VGText("Vertex position buffer"));
+	vertexExtraBuffer = CreateGeometryBuffer(initialGeometryBufferBytes, BindFlag::ShaderResource, vertexBufferState, VGText("Vertex extra attributes buffer"));
+	indexBuffer = CreateGeometryBuffer(initialGeometryBufferBytes, BindFlag::IndexBuffer, indexBufferState, VGText("Index buffer"));
 }
 
 MeshFactory::~MeshFactory()
@@ -78,7 +151,7 @@ MeshFactory::~MeshFactory()
 	device->GetResourceManager().Destroy(indexBuffer);
 }
 
-MeshComponent MeshFactory::CreateMeshComponent(const std::vector<PrimitiveAssembly>& assemblies, const std::vector<MeshInstance>& instances)
+std::optional<MeshComponent> MeshFactory::CreateMeshComponent(const std::vector<PrimitiveAssembly>& assemblies, const std::vector<MeshInstance>& instances)
 {
 	VGScopedCPUStat("Create Mesh Component");
 
@@ -254,7 +327,14 @@ MeshComponent MeshFactory::CreateMeshComponent(const std::vector<PrimitiveAssemb
 		});
 	}
 
-	component.globalOffset = AllocateMesh(vertexPositionData, vertexExtraData, indexData);
+	const auto globalOffset = AllocateMesh(vertexPositionData, vertexExtraData, indexData);
+	if (!globalOffset)
+	{
+		VGLogError(logRendering, "Failed to allocate geometry memory for a mesh, it will not be rendered.");
+		return {};
+	}
+
+	component.globalOffset = *globalOffset;
 
 	return component;
 }

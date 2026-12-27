@@ -4,10 +4,36 @@
 #include <Asset/AssetLoader.h>
 #include <Asset/AssetComponents.h>
 #include <Core/Base.h>
+#include <Core/ConsoleVariable.h>
 #include <Rendering/Renderer.h>
 #include <Rendering/ShaderStructs.h>
+#include <Threading/ParallelFor.h>
+#include <Utility/StringTools.h>
 
-MeshComponent AssetManager::LoadModel(const std::filesystem::path& path)
+#include <chrono>
+#include <vector>
+
+// Finds the image used by a texture. Returns -1 if there isn't one.
+int GetTextureImage(const tinygltf::Model& model, int textureIndex)
+{
+	if (textureIndex < 0 || textureIndex >= (int)model.textures.size())
+	{
+		return -1;
+	}
+
+	// An invalid source is not necessarily an error, could be from an unsupported extension.
+	const auto source = model.textures[textureIndex].source;
+	return source < (int)model.images.size() ? source : -1;
+}
+
+void AssetManager::Initialize(RenderDevice* inDevice)
+{
+	device = inDevice;
+
+	CvarCreate("textureCompression", "Compress model textures to BC7. Only affects models loaded afterwards. 0=off, 1=on", 1);
+}
+
+std::optional<MeshComponent> AssetManager::LoadModel(const std::filesystem::path& path)
 {
 	// Find the canonical representation of the path.
 	std::error_code ec;
@@ -20,35 +46,122 @@ MeshComponent AssetManager::LoadModel(const std::filesystem::path& path)
 		return it->second;
 	}
 
-	MeshComponent component = AssetLoader::LoadMesh(*device, *Renderer::Get().meshFactory, path);
-	loadedMeshes.emplace(key, component);
+	const auto component = AssetLoader::LoadMesh(*device, *Renderer::Get().meshFactory, path);
+
+	// Don't cache failed loads, so that they can be retried.
+	if (component)
+	{
+		loadedMeshes.emplace(key, *component);
+	}
 
 	return component;
 }
 
-void AssetManager::ResolveMeshes(entt::registry& registry)
+void AssetManager::LoadTextures()
 {
-	// Get all entities with an AssetComponent but without a MeshComponent. These entities are pending
-	// load. #TODO: This won't work in the future when there's non-mesh assets, consider a flag in the
-	// AssetComponent like "loaded"?
-	const auto view = registry.view<AssetComponent>(entt::exclude<MeshComponent>);
-	for (const auto entity : view)
+	VGScopedCPUStat("Load Textures");
+
+	auto& model = models.back();
+	auto& textures = modelTextures.back();
+	const auto Request = [&](int textureIndex, bool sRGB)
 	{
-		const auto& asset = view.get<AssetComponent>(entity);
-		// Prefer the relative, fall back to absolute.
-		auto path = asset.relativePath;
-		if (!std::filesystem::exists(path))
+		if (const auto image = GetTextureImage(model, textureIndex); image >= 0)
 		{
-			path = asset.absolutePath;
-			if (!std::filesystem::exists(path))
-			{
-				VGLogWarning(logAsset, "Asset path '{}' not found for entity, skipping resolution.",
-					path.generic_wstring());
-				continue;
-			}
+			textures.try_emplace({ image, sRGB });
+		}
+	};
+
+	for (const auto& material : model.materials)
+	{
+		Request(material.pbrMetallicRoughness.baseColorTexture.index, true);
+		Request(material.pbrMetallicRoughness.metallicRoughnessTexture.index, false);
+		Request(material.normalTexture.index, false);
+		Request(material.occlusionTexture.index, false);
+		Request(material.emissiveTexture.index, true);
+	}
+
+	const bool compress = *CvarGet("textureCompression", int) > 0;
+	const auto start = std::chrono::steady_clock::now();
+
+	// The map isn't modified while loading, so it's safe to write to the values from multiple threads.
+	std::vector<ModelTextures::value_type*> work;
+	for (auto& texture : textures)
+	{
+		work.emplace_back(&texture);
+	}
+
+	if (work.size() > 0)
+	{
+		VGLog(logAsset, "Loading {} textures.", work.size());
+	}
+
+	ParallelFor(work.size(), [&](size_t i)
+	{
+		auto& [key, texture] = *work[i];
+		const auto [imageIndex, sRGB] = key;
+		const auto& image = model.images[imageIndex];
+
+		if (auto loaded = AssetLoader::LoadTextureData(image.image, sRGB, compress))
+		{
+			texture.data = std::move(*loaded);
 		}
 
-		registry.emplace<MeshComponent>(entity, LoadModel(path));
+		else
+		{
+			VGLogWarning(logAsset, "Failed to load image {} '{}', skipping.", imageIndex, Str2WideStr(image.name));
+		}
+	});
+
+	// These are no longer needed, and can be very large.
+	for (auto& image : model.images)
+	{
+		image.image = {};
+	}
+
+	if (work.size() > 0)
+	{
+		const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+		VGLog(logAsset, "Loaded {} textures in {} ms.", work.size(), elapsed);
+	}
+}
+
+void AssetManager::ResolveMesh(entt::registry& registry, entt::entity entity)
+{
+	const auto& asset = registry.get<AssetComponent>(entity);
+
+	// Prefer the relative, fall back to absolute.
+	auto path = asset.relativePath;
+	if (!std::filesystem::exists(path))
+	{
+		path = asset.absolutePath;
+		if (!std::filesystem::exists(path))
+		{
+			VGLogWarning(logAsset, "Asset path '{}' not found for entity, skipping resolution.",
+				asset.relativePath.generic_wstring());
+			registry.emplace<AssetFailedComponent>(entity);
+			return;
+		}
+	}
+
+	if (const auto mesh = LoadModel(path))
+	{
+		registry.emplace<MeshComponent>(entity, *mesh);
+	}
+
+	else
+	{
+		registry.emplace<AssetFailedComponent>(entity);
+	}
+}
+
+void AssetManager::ResolveMeshes(entt::registry& registry)
+{
+	// Get all entities with an AssetComponent that haven't been loaded yet. #TODO: This won't work in the
+	// future when there's non-mesh assets.
+	const auto view = registry.view<AssetComponent>(entt::exclude<MeshComponent, AssetFailedComponent>);
+	for (const auto entity : view)
+	{
+		ResolveMesh(registry, entity);
 	}
 }
 
@@ -68,7 +181,7 @@ void AssetManager::Update()
 {
 	tinygltf::Model* model = nullptr;
 	MaterialQueue* queue = nullptr;
-	TextureCache* textureCache = nullptr;
+	ModelTextures* textures = nullptr;
 
 	while (models.size() > 0)
 	{
@@ -77,13 +190,13 @@ void AssetManager::Update()
 		{
 			models.pop_front();
 			modelMaterialQueues.pop_front();
-			modelTextureCaches.pop_front();
+			modelTextures.pop_front();
 		}
 
 		else
 		{
 			model = &models.front();
-			textureCache = &modelTextureCaches.front();
+			textures = &modelTextures.front();
 			break;
 		}
 	}
@@ -96,62 +209,50 @@ void AssetManager::Update()
 
 	// Create a single material and upload it to the GPU.
 
-	const auto CreateTexture = [&](int index, std::wstring_view name, DXGI_FORMAT format, bool mipmap) -> uint32_t
+	const auto CreateTexture = [&](int index, std::wstring_view name, bool sRGB) -> uint32_t
 	{
-		if (index < 0 || index >= (int)model->textures.size())
+		const auto it = textures->find({ GetTextureImage(*model, index), sRGB });
+		if (it == textures->end())
 		{
 			return 0;
 		}
 
-		const auto cacheKey = std::make_pair(index, (uint32_t)format);
-		if (const auto it = textureCache->find(cacheKey); it != textureCache->end())
+		auto& texture = it->second;
+		if (texture.bindlessIndex > 0 || texture.data.data.empty())  // No data if the load failed.
 		{
-			return it->second;
+			return texture.bindlessIndex;
 		}
 
-		const auto source = model->textures[index].source;
-		if (source < 0 || source >= (int)model->images.size())
-		{
-			// Not necessarily an error, could be from an unsupported extension.
-			return 0;
-		}
+		auto& resourceManager = device->GetResourceManager();
 
-		const auto& texture = model->images[source];
-		if (texture.width <= 0 || texture.height <= 0 || texture.image.empty())
-		{
-			VGLogWarning(logAsset, "Texture {} has no decoded image data, skipping.", index);
-			return 0;
-		}
-
-		TextureDescription description{
+		const auto resource = resourceManager.Create(TextureDescription{
 			.bindFlags = BindFlag::ShaderResource,
 			.accessFlags = AccessFlag::CPUWrite,
-			.width = (uint32_t)texture.width,
-			.height = (uint32_t)texture.height,
-			.format = format,
-			.mipMapping = mipmap
-		};
-		auto resource = device->GetResourceManager().Create(description, name);
-		device->GetResourceManager().Write(resource, texture.image);
-		if (mipmap)
+			.width = texture.data.width,
+			.height = texture.data.height,
+			.format = texture.data.format,
+			.mipLevels = texture.data.mipLevels
+		}, name);
+
+		if (resourceManager.Valid(resource))
 		{
-			device->GetResourceManager().GenerateMipmaps(device->GetDirectList(), resource);
+			resourceManager.WriteMips(resource, texture.data.data);
+			device->GetDirectList().TransitionBarrier(resource, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+			texture.bindlessIndex = resourceManager.Get(resource).SRV->bindlessIndex;
 		}
-		device->GetDirectList().TransitionBarrier(resource, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 
-		const auto bindlessIndex = device->GetResourceManager().Get(resource).SRV->bindlessIndex;
-		textureCache->emplace(cacheKey, bindlessIndex);
+		texture.data = {};
 
-		return bindlessIndex;
+		return texture.bindlessIndex;
 	};
 
 	MaterialData materialData{};
 	// #TODO: Include asset name in texture name.
-	materialData.baseColor = CreateTexture(material.pbrMetallicRoughness.baseColorTexture.index, VGText("Base color asset texture"), DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, true);
-	materialData.metallicRoughness = CreateTexture(material.pbrMetallicRoughness.metallicRoughnessTexture.index, VGText("Metallic roughness asset texture"), DXGI_FORMAT_R8G8B8A8_UNORM, true);
-	materialData.normal = CreateTexture(material.normalTexture.index, VGText("Normal asset texture"), DXGI_FORMAT_R8G8B8A8_UNORM, true);
-	materialData.occlusion = CreateTexture(material.occlusionTexture.index, VGText("Occlusion asset texture"), DXGI_FORMAT_R8G8B8A8_UNORM, false);
-	materialData.emissive = CreateTexture(material.emissiveTexture.index, VGText("Emissive asset texture"), DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, false);
+	materialData.baseColor = CreateTexture(material.pbrMetallicRoughness.baseColorTexture.index, VGText("Base color asset texture"), true);
+	materialData.metallicRoughness = CreateTexture(material.pbrMetallicRoughness.metallicRoughnessTexture.index, VGText("Metallic roughness asset texture"), false);
+	materialData.normal = CreateTexture(material.normalTexture.index, VGText("Normal asset texture"), false);
+	materialData.occlusion = CreateTexture(material.occlusionTexture.index, VGText("Occlusion asset texture"), false);
+	materialData.emissive = CreateTexture(material.emissiveTexture.index, VGText("Emissive asset texture"), true);
 	materialData.emissiveFactor.x = static_cast<float>(material.emissiveFactor[0]);
 	materialData.emissiveFactor.y = static_cast<float>(material.emissiveFactor[1]);
 	materialData.emissiveFactor.z = static_cast<float>(material.emissiveFactor[2]);

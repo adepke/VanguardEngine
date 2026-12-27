@@ -4,12 +4,14 @@
 
 #include <Rendering/ResourceHandle.h>
 #include <Rendering/TextureCapture.h>
+#include <Rendering/Adapter.h>
 #include <Scene/SceneManager.h>
 
 #include <entt/entt.hpp>
 #include <imgui.h>
 
 #include <deque>
+#include <mutex>
 #include <string>
 #include <filesystem>
 #include <optional>
@@ -61,9 +63,20 @@ private:
 
 	std::deque<float> frameTimes;
 	size_t frameTimeHistoryCount = 0;
+
+	// Any thread can log to the console, so these are guarded by the mutex.
+	std::mutex consoleMutex;
 	std::deque<std::string> consoleMessages;
 	bool needsScrollUpdate = true;
 	bool consoleFullyScrolled = false;
+
+	// Console layout.
+	static constexpr float consoleHistoryHeight = 220.f;
+	static constexpr float consoleInputHeight = 25.f;
+
+	VideoMemoryInfo videoMemory;
+	bool videoMemoryWarning = false;
+	float videoMemoryWarningTimer = 0.f;
 
 	// Scene drawing information.
 	float sceneWidthUV;
@@ -136,6 +149,8 @@ private:
 	void DrawConsole(entt::registry& registry, const ImVec2& min, const ImVec2& max);
 	void DrawSelectionGizmo(entt::registry& registry);
 	void DrawSceneToolbar(const ImVec2& viewportMin, const ImVec2& viewportMax);
+	void UpdateVideoMemory(const RenderDevice& device);
+	void DrawVideoMemoryWarning(const ImVec2& viewportMin, const ImVec2& viewportMax);
 	void DrawMaterialLoadingBanner(const ImVec2& viewportMin, const ImVec2& viewportMax);
 	void DrawSceneIcon(RenderDevice* device, entt::registry& registry, const SceneMetadata& scene);
 

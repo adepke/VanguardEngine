@@ -308,7 +308,7 @@ void Clouds::Initialize(RenderDevice* inDevice)
 	};
 	environmentClouds = device->GetResourceManager().Create(environmentCloudsDesc, VGText("Clouds environment cube"));
 
-	cirrusClouds = AssetLoader::LoadTexture(*device, Config::utilitiesPath / "Cirrus4k.png", false);
+	cirrusClouds = AssetLoader::LoadTextureFile(*device, Config::utilitiesPath / "Cirrus4k.png", false);
 
 	lastFrameScatteringUpscaled.id = 0;
 	lastFrameDepthUpscaled.id = 0;

@@ -139,7 +139,7 @@ namespace AssetLoader
 		return result;
 	}
 
-	MeshComponent LoadMesh(RenderDevice& device, MeshFactory& factory, const std::filesystem::path& path)
+	std::optional<MeshComponent> LoadMesh(RenderDevice& device, MeshFactory& factory, const std::filesystem::path& path)
 	{
 		VGScopedCPUStat("Load Mesh");
 
@@ -154,6 +154,7 @@ namespace AssetLoader
 
 		tinygltf::Model& model = AssetManager::Get().BeginModel();
 		tinygltf::TinyGLTF loader;
+		loader.SetImagesAsIs(true);  // Leaves images encoded, the asset manager loads them.
 
 		bool result = false;
 
@@ -206,6 +207,8 @@ namespace AssetLoader
 		{
 			materials.emplace_back(CreateMaterial(device, material, model));
 		}
+
+		AssetManager::Get().LoadTextures();
 
 		// Decode every primitive once, keyed by (mesh, primitive) so that instanced meshes
 		// share vertex data.

@@ -503,6 +503,10 @@ const TextureHandle ResourceManager::Create(const TextureDescription& descriptio
 	resourceDesc.Format = description.format;
 	resourceDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;  // Prefer to let the adapter choose the most efficient layout, see: https://docs.microsoft.com/en-us/windows/win32/api/d3d12/ne-d3d12-d3d12_texture_layout
 	resourceDesc.MipLevels = description.mipMapping ? 0 : 1;  // Automatically determine mip levels if we're mipmapping this texture.
+	if (description.mipLevels > 0)
+	{
+		resourceDesc.MipLevels = description.mipLevels;
+	}
 	resourceDesc.SampleDesc.Count = 1;
 	resourceDesc.SampleDesc.Quality = 0;
 	resourceDesc.Flags = D3D12_RESOURCE_FLAG_NONE;
@@ -698,25 +702,33 @@ void ResourceManager::Write(BufferHandle target, const std::vector<uint8_t>& sou
 
 		const auto frameIndex = device->GetFrameIndex();
 
-		if (!ReserveUploadSpace(source.size()))
+		// Split up large writes, since they might not fit in the upload arena all at once.
+		constexpr size_t maxChunkBytes = 128 * 1024 * 1024;
+
+		for (size_t sourceOffset = 0; sourceOffset < source.size(); sourceOffset += maxChunkBytes)
 		{
-			VGLogError(logRendering, "Failed to write to static buffer, could not reserve space.");
-			return;
+			const auto chunkBytes = std::min(source.size() - sourceOffset, maxChunkBytes);
+
+			if (!ReserveUploadSpace(chunkBytes))
+			{
+				VGLogError(logRendering, "Failed to write to static buffer, could not reserve space.");
+				return;
+			}
+
+			std::memcpy(static_cast<uint8_t*>(uploadPtrs[frameIndex]) + uploadOffsets[frameIndex], source.data() + sourceOffset, chunkBytes);
+
+			// Ensure we're in the proper state.
+			if (component.state != D3D12_RESOURCE_STATE_COPY_DEST)
+			{
+				device->GetDirectList().TransitionBarrier(target, D3D12_RESOURCE_STATE_COPY_DEST);
+				device->GetDirectList().FlushBarriers();
+			}
+
+			auto* targetCommandList = device->GetDirectList().Native();  // Small writes are more efficiently performed on the direct/compute queue.
+			targetCommandList->CopyBufferRegion(component.Native(), targetOffset + sourceOffset, uploadResources[frameIndex]->GetResource(), uploadOffsets[frameIndex], chunkBytes);
+
+			uploadOffsets[frameIndex] += chunkBytes;
 		}
-
-		std::memcpy(static_cast<uint8_t*>(uploadPtrs[frameIndex]) + uploadOffsets[frameIndex], source.data(), source.size());
-
-		// Ensure we're in the proper state.
-		if (component.state != D3D12_RESOURCE_STATE_COPY_DEST)
-		{
-			device->GetDirectList().TransitionBarrier(target, D3D12_RESOURCE_STATE_COPY_DEST);
-			device->GetDirectList().FlushBarriers();
-		}
-
-		auto* targetCommandList = device->GetDirectList().Native();  // Small writes are more efficiently performed on the direct/compute queue.
-		targetCommandList->CopyBufferRegion(component.Native(), targetOffset, uploadResources[frameIndex]->GetResource(), uploadOffsets[frameIndex], source.size());
-
-		uploadOffsets[frameIndex] += source.size();
 	}
 
 	else
@@ -886,6 +898,72 @@ void ResourceManager::Write(TextureHandle target, const std::vector<uint8_t>& so
 		targetCommandList->CopyTextureRegion(&targetCopyDesc, 0, 0, 0, &sourceCopyDesc, &sourceBox);
 
 		uploadOffsets[frameIndex] += requiredCopySize;
+	}
+}
+
+void ResourceManager::WriteMips(TextureHandle target, const std::vector<uint8_t>& source)
+{
+	VGScopedCPUStat("Texture Write Mips");
+
+	auto& component = Get(target);
+
+	VGAssert(component.description.accessFlags & AccessFlag::CPUWrite, "Failed to write to texture, no CPU write access.");
+	VGAssert(component.description.depth == 1, "Failed to write to texture, only 2D textures are supported.");
+
+	const auto frameIndex = device->GetFrameIndex();
+	const auto description = component.Native()->GetDesc();
+	const uint32_t mipLevels = description.MipLevels;
+
+	auto& list = device->GetDirectList();
+	size_t sourceOffset = 0;
+
+	// Reserve space for each mip individually, since all of them might not fit in the upload arena at once.
+	for (uint32_t i = 0; i < mipLevels; ++i)
+	{
+		D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
+		UINT rowCount = 0;  // Rows of blocks for compressed formats, otherwise rows of pixels.
+		UINT64 rowSize = 0;
+		UINT64 uploadSize = 0;
+		device->Native()->GetCopyableFootprints(&description, i, 1, 0, &footprint, &rowCount, &rowSize, &uploadSize);
+
+		if (sourceOffset + rowCount * rowSize > source.size())
+		{
+			VGLogError(logRendering, "Failed to write mip {} to texture, source is only {} bytes.", i, source.size());
+			return;
+		}
+
+		// Include some slack for aligning the start.
+		if (!ReserveUploadSpace(uploadSize + D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT))
+		{
+			VGLogError(logRendering, "Failed to write to texture, could not reserve space.");
+			return;
+		}
+
+		uploadOffsets[frameIndex] = AlignedSize(uploadOffsets[frameIndex], D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
+		footprint.Offset = uploadOffsets[frameIndex];
+
+		for (uint32_t row = 0; row < rowCount; ++row)
+		{
+			std::memcpy(static_cast<uint8_t*>(uploadPtrs[frameIndex]) + footprint.Offset + row * (size_t)footprint.Footprint.RowPitch, source.data() + sourceOffset, rowSize);
+			sourceOffset += rowSize;
+		}
+
+		list.TransitionBarrier(target, D3D12_RESOURCE_STATE_COPY_DEST);
+		list.FlushBarriers();
+
+		D3D12_TEXTURE_COPY_LOCATION sourceLocation{};
+		sourceLocation.pResource = uploadResources[frameIndex]->GetResource();
+		sourceLocation.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+		sourceLocation.PlacedFootprint = footprint;
+
+		D3D12_TEXTURE_COPY_LOCATION targetLocation{};
+		targetLocation.pResource = component.Native();
+		targetLocation.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+		targetLocation.SubresourceIndex = i;
+
+		list.Native()->CopyTextureRegion(&targetLocation, 0, 0, 0, &sourceLocation, nullptr);
+
+		uploadOffsets[frameIndex] += uploadSize;
 	}
 }
 

@@ -42,4 +42,21 @@ void Adapter::Initialize(ResourcePtr<IDXGIFactory7>& factory, D3D_FEATURE_LEVEL 
 	adapterResource->GetDesc1(&adapterDesc);
 
 	VGLog(logRendering, "Using adapter: {}", adapterDesc.Description);
+
+	videoMemoryCapacity = adapterDesc.DedicatedVideoMemory;
+}
+
+VideoMemoryInfo Adapter::QueryVideoMemory() const
+{
+	VideoMemoryInfo info;
+	info.capacity = videoMemoryCapacity;
+
+	DXGI_QUERY_VIDEO_MEMORY_INFO memoryInfo{};
+	if (SUCCEEDED(adapterResource->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &memoryInfo)))
+	{
+		info.usage = memoryInfo.CurrentUsage;
+		info.budget = memoryInfo.Budget;
+	}
+
+	return info;
 }
