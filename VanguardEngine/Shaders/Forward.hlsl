@@ -12,6 +12,8 @@
 #include "Atmosphere/SkyAmbient.hlsli"
 #include "Atmosphere/Visibility.hlsli"
 #include "Volumetrics/Media.hlsli"
+#include "RayTracing/Visibility.hlsli"
+#include "Color.hlsli"
 
 struct ClusterData
 {
@@ -52,6 +54,7 @@ struct BindData
 	uint mediaShadowRangeTexture;
 	uint mediaShadowCurveTexture;
 	uint mediaShadowCascadeBuffer;
+	uint accelerationStructure;
 };
 
 ConstantBuffer<BindData> bindData : register(b0);
@@ -73,6 +76,29 @@ struct PixelIn
 	float4 color : COLOR;
 	uint instanceId : SV_InstanceID;
 };
+
+struct LocalLight
+{
+	float3 color;  // Light reflected towards the camera, without shadows.
+	float luminance;
+	uint index;
+};
+
+// Returns whether geometry doesn't block a point light. The normal is from the geometry, without normal mapping.
+bool TraceLocalLight(float3 lightPosition, float3 surfacePosition, float3 geometricNormal, float viewDistance)
+{
+	// Backfacing surfaces shadow themselves, don't waste a ray. Small triangles have a lot of helper lanes, which aren't visible.
+	if (IsHelperLane() || dot(lightPosition - surfacePosition, geometricNormal) <= 0.f)
+		return false;
+
+	// Avoids self intersection. The position is interpolated instead of reconstructed from depth, so it needs less of an offset than the sun.
+	const float3 origin = surfacePosition + geometricNormal * max(0.005f, 0.0005f * viewDistance);
+	const float3 offset = lightPosition - origin;
+	const float distance = length(offset);
+
+	RaytracingAccelerationStructure accelerationStructure = ResourceDescriptorHeap[bindData.accelerationStructure];
+	return TraceVisibility(accelerationStructure, origin, offset / max(distance, 1e-4f), 0.f, distance);
+}
 
 [RootSignature(RS)]
 PixelIn VSMain(VertexIn input)
@@ -213,6 +239,18 @@ float4 PSMain(PixelIn input, bool frontFace : SV_IsFrontFace) : SV_Target
 	StructuredBuffer<uint2> clusteredLightInfo = ResourceDescriptorHeap[bindData.clusterData.lightInfoBuffer];
 	StructuredBuffer<float3> atmosphereIrradiance = ResourceDescriptorHeap[bindData.atmosphereIrradianceBuffer];
 	
+#ifdef MAX_LOCAL_SHADOW_LIGHTS
+	// Sort the N strongest lights for this pixel, so we can cast shadows from them. A cluster could contain
+	// up to 256 lights so we can't just trace them all.
+	const float3 geometricNormal = normalize(frontFace ? input.normal : -input.normal);
+	const float viewDistance = length(camera.position.xyz - input.position);
+	LocalLight strongestLights[MAX_LOCAL_SHADOW_LIGHTS];  // Sorted, strongest first.
+	[unroll]
+	for (uint slot = 0; slot < MAX_LOCAL_SHADOW_LIGHTS; ++slot)
+		strongestLights[slot] = (LocalLight)0;
+	float3 remainingLight = 0.f;  // From all of the other point lights.
+#endif
+
 	uint3 clusterId = DrawToClusterId(bindData.clusterData.grid, camera, input.positionCS.xy, input.depthVS);
 	uint2 lightInfo = clusteredLightInfo[ClusterId2Index(bindData.clusterData.grid.dimensions, clusterId)];
 	for (uint i = 0; i < lightInfo.y; ++i)
@@ -263,6 +301,8 @@ float4 PSMain(PixelIn input, bool frontFace : SV_IsFrontFace) : SV_Target
 		}
 		
 #ifdef MEDIA_LOCAL_SHADOWS
+		// Analytical approximation for any participating media that can shadow this light. This is far from accurate,
+		// will need to pivot to using a proper ray march here and maybe for the sun too?
 		const float3 lightOffset = light.position - input.position;
 		if (any(light.mediaMask) && length(lightOffset) < light.radius && dot(lightOffset, normalDirection) > 0.f)
 		{
@@ -273,8 +313,77 @@ float4 PSMain(PixelIn input, bool frontFace : SV_IsFrontFace) : SV_Target
 #endif
 
 		LightSample sample = SampleLight(light, materialSample, camera, viewDirection, input.position, normalDirection);
+
+#ifdef MAX_LOCAL_SHADOW_LIGHTS
+		if (light.type == LightType::Point)
+		{
+			LocalLight localLight;
+			localLight.color = sample.diffuse.rgb;
+			localLight.luminance = LinearToLuminance(localLight.color);
+			localLight.index = lightIndex;
+
+			if (localLight.luminance <= 0.f)
+				continue;
+
+			// The array is only ever indexed with constants, since dynamic indexing is slower than the rays.
+			[unroll]
+			for (uint slot = 0; slot < MAX_LOCAL_SHADOW_LIGHTS; ++slot)
+			{
+				if (localLight.luminance > strongestLights[slot].luminance)
+				{
+					const LocalLight weaker = strongestLights[slot];
+					strongestLights[slot] = localLight;
+					localLight = weaker;
+				}
+			}
+			remainingLight += localLight.color;
+		
+			continue;  // We're going to apply all the point light contributions later, after shadowing the best N lights.
+		}
+#endif
+
 		output.rgb += sample.diffuse.rgb;
 	}
+
+#ifdef MAX_LOCAL_SHADOW_LIGHTS
+	// Includes the sun and sky, so lights that are hardly visible in daylight don't need rays.
+	float totalLuminance = LinearToLuminance(output.rgb + remainingLight);
+	[unroll]
+	for (uint slot = 0; slot < MAX_LOCAL_SHADOW_LIGHTS; ++slot)
+		totalLuminance += strongestLights[slot].luminance;
+
+	float tracedLuminance = 0.f;
+	float visibleLuminance = 0.f;
+	for (uint i = 0; i < MAX_LOCAL_SHADOW_LIGHTS; ++i)
+	{
+		const LocalLight localLight = strongestLights[0];
+		if (localLight.luminance <= 0.f)
+			break;
+
+		// Move the next light to the front.
+		[unroll]
+		for (uint slot = 0; slot + 1 < MAX_LOCAL_SHADOW_LIGHTS; ++slot)
+			strongestLights[slot] = strongestLights[slot + 1];
+		strongestLights[MAX_LOCAL_SHADOW_LIGHTS - 1] = (LocalLight)0;
+
+		// Don't trace rays for lights that hardly contribute.
+		if (localLight.luminance < 0.01f * totalLuminance)
+		{
+			remainingLight += localLight.color;
+			continue;
+		}
+
+		tracedLuminance += localLight.luminance;
+		if (TraceLocalLight(lights[localLight.index].position, input.position, geometricNormal, viewDistance))
+		{
+			visibleLuminance += localLight.luminance;
+			output.rgb += localLight.color;
+		}
+	}
+
+	// Without rays for these, assume that they're blocked as much as the others.
+	output.rgb += remainingLight * (tracedLuminance > 0.f ? visibleLuminance / tracedLuminance : 1.f);
+#endif
 	
 	// Ambient diffuse comes from the SH sky, while ambient specular comes from IBL.
 	TextureCube<float4> prefilterMap = ResourceDescriptorHeap[bindData.iblData.prefilterTexture];

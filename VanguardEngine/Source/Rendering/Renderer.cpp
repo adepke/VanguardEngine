@@ -629,7 +629,7 @@ void Renderer::Render(entt::registry& registry)
 	const auto asResources = accelerationStructures.Render(graph, registry, *meshFactory, meshResources.positionTag);
 	std::optional<RenderResource> sunShadowTag;
 	const bool hasSun = registry.valid(atmosphere.sunLight) && registry.all_of<LightComponent>(atmosphere.sunLight);
-	if (hasSun && *CvarGet("rayTracingEnabled", int) != 0 && *CvarGet("rtShadowsEnabled", int) != 0)
+	if (hasSun && asResources.valid && *CvarGet("rtShadowsEnabled", int) != 0)
 	{
 		sunShadowTag = rayTracedShadows.Render(graph, asResources.tlasTag, depthStencilTag, geometricNormalsTag, cameraBufferTag,
 			atmosphere.GetSunDirection(registry), appFrame);
@@ -658,6 +658,12 @@ void Renderer::Render(entt::registry& registry)
 		weatherComp = weather;
 	});
 
+	bool hasPointLights = false;
+	registry.view<const TransformComponent, const LightComponent>().each([&hasPointLights](auto entity, const auto& transform, const auto& light)
+	{
+		hasPointLights |= light.type == LightType::Point;
+	});
+
 	// #TODO: Don't have this here.
 	std::optional<RenderResource> mediaVolumeTag;
 	if (mediaResources)
@@ -679,10 +685,7 @@ void Renderer::Render(entt::registry& registry)
 			mediaInputs.hiZ = hiZTag;
 		if (asResources.valid)
 			mediaInputs.accelerationStructure = asResources.tlasTag;
-		registry.view<const TransformComponent, const LightComponent>().each([&mediaInputs](auto entity, const auto& transform, const auto& light)
-		{
-			mediaInputs.hasPointLights |= light.type == LightType::Point;
-		});
+		mediaInputs.hasPointLights = hasPointLights;
 
 		if (hasSun)
 			participatingMedia.RenderSunShadows(graph, *mediaResources, mediaInputs.sunDirection);
@@ -691,6 +694,9 @@ void Renderer::Render(entt::registry& registry)
 			? participatingMedia.RenderReference(graph, *mediaResources, mediaInputs)
 			: participatingMedia.Render(graph, *mediaResources, mediaInputs);
 	}
+
+	// Point light shadows are traced directly in the forward pass. They're hard, so there's nothing to denoise.
+	const bool localShadows = asResources.valid && hasPointLights && *CvarGet("rtLocalShadowMaxLights", int) > 0;
 
 	auto& forwardPass = graph.AddPass("Forward Pass", ExecutionQueue::Graphics);
 	const auto outputHDRTag = forwardPass.Create(TransientTextureDescription{
@@ -713,6 +719,10 @@ void Renderer::Render(entt::registry& registry)
 	if (sunShadowTag)
 	{
 		forwardPass.Read(*sunShadowTag, ResourceBind::SRV);
+	}
+	if (localShadows)
+	{
+		forwardPass.Read(asResources.tlasTag, ResourceBind::AS);
 	}
 	if (cloudResources.shadows)
 	{
@@ -766,6 +776,7 @@ void Renderer::Render(entt::registry& registry)
 			uint32_t mediaShadowRangeTexture;
 			uint32_t mediaShadowCurveTexture;
 			uint32_t mediaShadowCascadeBuffer;
+			uint32_t accelerationStructure;
 		} bindData{};
 
 		bindData.objectBuffer = resources.Get(instanceBufferTag);
@@ -781,6 +792,7 @@ void Renderer::Render(entt::registry& registry)
 		bindData.sunShadowTexture = sunShadowTag ? resources.Get(*sunShadowTag) : 0;
 		bindData.clusterData = clusterData;
 		bindData.iblData = iblData;
+		bindData.accelerationStructure = localShadows ? resources.Get(asResources.tlasTag) : 0;
 
 		if (mediaResources)
 		{
@@ -806,6 +818,8 @@ void Renderer::Render(entt::registry& registry)
 				opaqueLayout.Macro({ "MEDIA_LOCAL_SHADOWS" });
 			if (mediaResources && mediaResources->shadows)
 				opaqueLayout.Macro({ "MEDIA_SUN_SHADOWS" });
+			if (localShadows)
+				opaqueLayout.Macro({ "MAX_LOCAL_SHADOW_LIGHTS", std::clamp(*CvarGet("rtLocalShadowMaxLights", int), 0, 64) });
 
 			list.BindPipeline(opaqueLayout);
 

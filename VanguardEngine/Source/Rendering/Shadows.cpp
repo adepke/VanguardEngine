@@ -36,6 +36,7 @@ void RayTracedShadows::Initialize(RenderDevice* inDevice)
 	CvarCreate("rtShadowsEnabled", "Enables ray traced sun shadows (requires rayTracingEnabled). 0=off, 1=on", 1);
 	CvarCreate("rtShadowDenoiserEnabled", "Enables denoising of the ray traced shadows. 0=off, 1=on", 1);
 	CvarCreate("rtShadowSpatialRadius", "Filter radius of the shadow denoiser spatial pass, in pixels", 3);
+	CvarCreate("rtLocalShadowMaxLights", "Number of point lights to trace shadow rays towards per pixel, strongest first. Weaker lights use the average visibility of those.", 4);
 	CvarCreate("rtDebugView", "Ray tracing debug visualization. 0=off, 1=instances, 2=hit distance, 3=barycentrics", 0);
 }
 
