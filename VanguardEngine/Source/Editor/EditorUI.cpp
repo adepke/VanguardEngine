@@ -1132,6 +1132,12 @@ void EditorUI::DrawSelectionGizmo(entt::registry& registry)
 		Draw::Cube(BuildObjectWorldMatrix(transform), { 1.f, 1.f, 1.f, 1.f });
 	}
 
+	if (const auto* light = registry.try_get<LightComponent>(hierarchySelectedEntity); light && light->type == LightType::Point)
+	{
+		// Render without depth so the range is always visible.
+		Draw::Sphere(transform.translation, light->ComputeRadius(*CvarGet("lightCutoff", float)), { 1.f, 1.f, 1.f, 1.f }, false);
+	}
+
 	// Behind-camera early-out. ImGuizmo has its own check, but it doesn't work with reverse Z.
 	// Do the test in view space, where the projection quirk doesn't apply: in RH view space,
 	// in-front points have z < 0. Allow an in-progress drag to keep updating even if the entity
