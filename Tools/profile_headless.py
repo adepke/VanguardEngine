@@ -16,8 +16,8 @@ The compare scripts take runs/<tag> directories and match scenes by stem, gating
 on the WORST scene. So capture the same scene set for baseline and candidate.
 
 How the short-run drain is handled (see notes in AutoPerformanceLoopPlan.md):
-  * TRACY_NO_EXIT=1 is exported so the client waits for the capture to connect and
-    drain even though the run finishes in well under a second.
+  * The client only records while a server is connected (TRACY_ON_DEMAND), so --profile
+    makes the engine wait for the capture before booting, and drain it before exiting.
   * tracy-capture is started FIRST and retries the connection until the client
     appears, so nothing is missed.
 
@@ -86,9 +86,9 @@ def one_capture(out_dir, scene, frames, cvars, address, port):
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=str(REPO),
     )
 
-    # 2. Launch the engine with TRACY_NO_EXIT so it blocks at shutdown until drained.
+    # 2. Launch the engine. --profile blocks until the capture connects, and again at shutdown until drained.
+    # Don't set TRACY_NO_EXIT: if the capture dies mid-run, an on-demand client would wait for a new one forever.
     env = dict(os.environ)
-    env["TRACY_NO_EXIT"] = "1"
     env["TRACY_PORT"] = str(port)
     cmd = [str(ENGINE), "--headless", "--profile",
            "--scene", scene, "--delay", str(frames), "--output", str(png_rel)]
@@ -106,7 +106,7 @@ def one_capture(out_dir, scene, frames, cvars, address, port):
         cap.wait(timeout=120)
     except subprocess.TimeoutExpired:
         cap.terminate()
-        raise RuntimeError("tracy-capture did not finish; is TRACY_NO_EXIT honored?")
+        raise RuntimeError("tracy-capture did not finish after the engine exited")
 
     if not tracy_path.exists():
         raise RuntimeError("no .tracy produced; capture never connected to the client")

@@ -23,7 +23,9 @@ project "TracyClient"
 	}
 
 	if EnableProfiling then
-		defines "TRACY_ENABLE"
+		-- On-demand only records while a server is connected. Without it, the client buffers every event in memory
+		-- until a server drains it, which looks like a leak in normal runs.
+		defines { "TRACY_ENABLE", "TRACY_ON_DEMAND" }
 	end
 
 	editandcontinue "Off"  -- Disable edit and continue, since Tracy needs __LINE__ to be a constant.

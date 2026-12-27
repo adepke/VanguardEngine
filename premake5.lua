@@ -132,7 +132,7 @@ project "Engine"
 		end
 
 		if EnableProfiling then
-			defines { "ENABLE_PROFILING=1", "TRACY_ENABLE", "USE_PIX" }
+			defines { "ENABLE_PROFILING=1", "TRACY_ENABLE", "TRACY_ON_DEMAND", "USE_PIX" }  -- Must match the defines in the Tracy client project.
 		else
 			defines { "ENABLE_PROFILING=0" }
 		end

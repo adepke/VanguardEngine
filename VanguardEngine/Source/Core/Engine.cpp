@@ -514,19 +514,23 @@ void EngineShutdown()
 	VGLog(logCore, "Engine shutting down.");
 }
 
-
-// Wait for Tracy to connect, and ensure it drains all data before exit.
-void DrainProfiler()
+// Tracy only records while a server is connected, so wait for one before booting. Otherwise the start of the trace is lost.
+// Note that logging isn't available yet, a missing server is reported in DrainProfiler().
+void WaitForProfiler()
 {
 #if ENABLE_PROFILING
-	// Wait for Tracy to connect, in case it hasn't started yet. All trace data is buffered in memory
-	// until the server drains it.
 	const auto deadline = std::chrono::steady_clock::now() + 10s;
 	while (!TracyIsConnected && std::chrono::steady_clock::now() < deadline)
 	{
 		std::this_thread::sleep_for(10ms);
 	}
+#endif
+}
 
+// Ensure Tracy drains all data before exit.
+void DrainProfiler()
+{
+#if ENABLE_PROFILING
 	if (!TracyIsConnected)
 	{
 		VGLogWarning(logCore, "--profile was requested, but server was not connected at shutdown time. Potential trace data loss.");
@@ -546,6 +550,11 @@ void DrainProfiler()
 int32_t EngineMain()
 {
 	RegisterCrashHandlers();
+
+	if (GCommandLineOptions.profile)
+	{
+		WaitForProfiler();
+	}
 
 	auto healthy = true;
 	healthy = EngineBoot();
