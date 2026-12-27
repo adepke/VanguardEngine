@@ -79,7 +79,9 @@ float4 SampleMediaVolume(Texture3D<float4> volume, float2 uv, float distance)
 	const float fraction = saturate((distance - start) / (end - start));
 
 	// Interpolate as if the media in between is uniform. Interpolating linearly causes bands where dense media meets a surface.
-	const float sliceTransmittance = saturate(back.w / max(front.w, 1e-6f));
+	// Dense media can have no transmittance left. It can't be exactly 0, since pow(0, 0) is NaN if the distance is right at the start
+	// of the slice.
+	const float sliceTransmittance = clamp(back.w / max(front.w, 1e-6f), 1e-20f, 1.f);
 	const float transmittance = pow(sliceTransmittance, fraction);
 	const float weight = 1.f - sliceTransmittance < 0.001f ? fraction : (1.f - transmittance) / (1.f - sliceTransmittance);
 
