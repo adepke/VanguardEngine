@@ -76,8 +76,11 @@ additionally gets `results.md`, `changes.diff`, and `changed/` (see step 6).
 Otherwise (absent, or captured with different args), delete the existing baseline if it exists and capture
 it. Modify args as needed to match current testing setup:
 ```
-python3 Tools/profile_headless.py --scene empty.scene --scene clouds.scene --frames 240 --tag baseline
+python3 Tools/profile_headless.py --scene empty.scene --scene clouds.scene --frames 240 --cvar autoExposure=0 --tag baseline
 ```
+Auto exposure must be off in both runs. Otherwise a small local change moves the exposure of every pixel, which fails
+the image gate.
+
 Output nests per scene: `runs/baseline/<stem>/{frame.png, gpu_zones.csv, ...}` + `runs/baseline/meta.json`.
 
 ---
@@ -124,7 +127,7 @@ Opus. Do not analyze them yourself.
 **5. Re-profile (Sonnet).** Use the **same scene set and frame count** as the baseline. Name the tag
 per the convention (`RUN=attempt_<model>_$(date +%Y_%m_%d_%H_%M)`):
 ```
-python3 Tools/profile_headless.py --scene empty.scene --scene clouds.scene --frames 240 --tag "$RUN"
+python3 Tools/profile_headless.py --scene empty.scene --scene clouds.scene --frames 240 --cvar autoExposure=0 --tag "$RUN"
 ```
 
 **6. Gate + record (Sonnet).** Run both gates in **dir mode** (match scenes by stem, gate on the worst

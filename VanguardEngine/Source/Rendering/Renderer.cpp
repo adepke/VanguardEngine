@@ -379,7 +379,7 @@ void Renderer::Initialize(std::unique_ptr<WindowFrame>&& inWindow, std::unique_p
 	{
 		Renderer::Get().ReloadShaderPipelines();
 	});
-	CvarCreate("exposure", "Linear scene exposure multiplier applied before tone mapping", 10.0f);
+	CvarCreate("exposure", "Linear scene exposure multiplier applied before tone mapping, if auto exposure is off", 10.0f);
 	// Keep in sync with ToneMapping.hlsli
 	CvarCreate("toneMapper", "Selects the tone mapping operator (0=disabled, 1=ACES Hill, 2=ACES Narkowicz, 3=AgX, 4=Khronos PBR Neutral, 5=Reinhard)", 3);
 	CvarCreate("lightCutoff", "Irradiance where point lights fade out completely, which determines their range. Lower values reach further, but are more expensive", 0.01f);
@@ -431,6 +431,8 @@ void Renderer::Initialize(std::unique_ptr<WindowFrame>&& inWindow, std::unique_p
 	clusteredCulling.Initialize(device.get());
 	ibl.Initialize(device.get());
 	bloom.Initialize(device.get());
+	autoExposure.Initialize(device.get());
+	exposureFusion.Initialize(device.get());
 	occlusionCulling.Initialize(device.get());
 	clouds.Initialize(device.get());
 	accelerationStructures.Initialize(device.get());
@@ -862,6 +864,10 @@ void Renderer::Render(entt::registry& registry)
 		pathTracer.Release();
 	}
 
+	// Before bloom, which would make dark areas next to lights count. The path tracer uses the same exposure, so that both can be
+	// compared, and so that it doesn't change while the path tracer converges.
+	const auto exposureTag = autoExposure.Render(graph, outputHDRTag, materialFactory->GetPendingCount() > 0);
+
 	// #TODO: Don't have this here.
 	const bool captureHDR = capturePending && capturePath.extension() == ".pfm";
 	if (!captureHDR)
@@ -870,6 +876,27 @@ void Renderer::Render(entt::registry& registry)
 		if (pathTracedHDRTag)
 		{
 			bloom.Render(graph, *pathTracedHDRTag);
+		}
+	}
+
+	const int toneMapper = *CvarGet("toneMapper", int);
+
+	std::optional<ExposureFusionResources> fusion;
+	std::optional<ExposureFusionResources> pathTracedFusion;
+	if (toneMapper != 0)
+	{
+		// Debug views don't show brightness, and raster can be completely covered by the path tracer.
+		const bool debugView = *CvarGet("rtDebugView", int) > 0 || *CvarGet("cloudDebugVisualization", int) > 0;
+		const bool rasterVisible = !pathTracedHDRTag || pathTracerSplit > 0.f;
+
+		// Separate for each renderer like bloom, so that they don't affect each other across the divider.
+		if (rasterVisible && !debugView)
+		{
+			fusion = exposureFusion.Render(graph, outputHDRTag, exposureTag);
+		}
+		if (pathTracedHDRTag)
+		{
+			pathTracedFusion = exposureFusion.Render(graph, *pathTracedHDRTag, exposureTag);
 		}
 	}
 
@@ -884,9 +911,19 @@ void Renderer::Render(entt::registry& registry)
 		.format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
 	}, VGText("Output LDR sRGB"));
 	postProcessPass.Read(outputHDRTag, ResourceBind::SRV);
+	postProcessPass.Read(exposureTag, ResourceBind::SRV);
 	if (pathTracedHDRTag)
 	{
 		postProcessPass.Read(*pathTracedHDRTag, ResourceBind::SRV);
+	}
+	for (const auto& resources : { fusion, pathTracedFusion })
+	{
+		if (resources)
+		{
+			postProcessPass.Read(resources->lightness, ResourceBind::SRV);
+			postProcessPass.Read(resources->weights, ResourceBind::SRV);
+			postProcessPass.Read(resources->fused, ResourceBind::SRV);
+		}
 	}
 	postProcessPass.Output(outputLDRTag, OutputBind::RTV, LoadType::Clear);
 	postProcessPass.Bind([&](CommandList& list, RenderPassResources& resources)
@@ -898,19 +935,50 @@ void Renderer::Render(entt::registry& registry)
 
 		list.BindPipeline(postProcessLayout);
 
+		struct FusionBindData
+		{
+			uint32_t enabled;
+			uint32_t lightnessTexture;
+			uint32_t weightTexture;
+			uint32_t fusedTexture;
+			float highlights;
+			float shadows;
+			XMFLOAT2 padding;
+		};
+
+		const auto GetFusionBindData = [&resources](const std::optional<ExposureFusionResources>& fusionResources)
+		{
+			if (!fusionResources)
+				return FusionBindData{};
+
+			return FusionBindData{
+				.enabled = 1,
+				.lightnessTexture = resources.Get(fusionResources->lightness),
+				.weightTexture = resources.Get(fusionResources->weights),
+				.fusedTexture = resources.Get(fusionResources->fused),
+				.highlights = fusionResources->highlights,
+				.shadows = fusionResources->shadows
+			};
+		};
+
 		struct {
 			uint32_t mainOutput;
 			uint32_t toneMapper;
-			float exposure;
+			uint32_t exposureBuffer;
 			float pathTracerSplit;
 			uint32_t pathTracerOutput;
+			XMFLOAT3 padding;
+			FusionBindData fusion;
+			FusionBindData pathTracerFusion;
 		} bindData;
 
 		bindData.mainOutput = resources.Get(outputHDRTag);
-		bindData.toneMapper = static_cast<uint32_t>(*CvarGet("toneMapper", int));
-		bindData.exposure = *CvarGet("exposure", float);
+		bindData.toneMapper = static_cast<uint32_t>(toneMapper);
+		bindData.exposureBuffer = resources.Get(exposureTag);
 		bindData.pathTracerSplit = pathTracedHDRTag ? pathTracerSplit : 2.f;  // Never reached if there's nothing to show.
 		bindData.pathTracerOutput = pathTracedHDRTag ? resources.Get(*pathTracedHDRTag) : 0;
+		bindData.fusion = GetFusionBindData(fusion);
+		bindData.pathTracerFusion = GetFusionBindData(pathTracedFusion);
 		list.BindConstants("bindData", bindData);
 
 		list.DrawFullscreenQuad();

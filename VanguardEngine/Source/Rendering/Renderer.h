@@ -17,6 +17,8 @@
 #include <Rendering/ClusteredLightCulling.h>
 #include <Rendering/ImageBasedLighting.h>
 #include <Rendering/Bloom.h>
+#include <Rendering/AutoExposure.h>
+#include <Rendering/ExposureFusion.h>
 #include <Rendering/OcclusionCulling.h>
 #include <Rendering/Clouds.h>
 #include <Rendering/AccelerationStructures.h>
@@ -54,6 +56,8 @@ public:
 	ClusteredLightCulling clusteredCulling;
 	ImageBasedLighting ibl;
 	Bloom bloom;
+	AutoExposure autoExposure;
+	ExposureFusion exposureFusion;
 	OcclusionCulling occlusionCulling;
 	Clouds clouds;
 	AccelerationStructures accelerationStructures;

@@ -9,6 +9,7 @@
 #include <Rendering/RenderComponents.h>
 #include <Rendering/Device.h>
 #include <Rendering/Resource.h>
+#include <Rendering/Renderer.h>
 #include <Asset/AssetManager.h>
 #include <Asset/AssetComponents.h>
 #include <Scene/Serialize.h>  // Always include after components.
@@ -234,6 +235,8 @@ namespace Scene
 		// Rebuild GPU-side asset data.
 		AssetManager::Get().ResolveMeshes(registry);
 
+		Renderer::Get().autoExposure.Reset();
+
 		VGLog(logScene, "Loaded scene '{}'", path.generic_wstring());
 		return true;
 	}
@@ -311,5 +314,7 @@ namespace Scene
 	void Clear(entt::registry& registry)
 	{
 		registry.clear();
+
+		Renderer::Get().autoExposure.Reset();
 	}
 }

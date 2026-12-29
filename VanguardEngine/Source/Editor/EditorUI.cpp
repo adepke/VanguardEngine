@@ -998,7 +998,7 @@ void EditorUI::DrawLayout()
 		
 		sceneDockId = ImGui::DockBuilderSplitNode(dockSpaceId, ImGuiDir_Left, 0.75f, nullptr, &controlsDockId);
 		entitiesDockId = ImGui::DockBuilderSplitNode(controlsDockId, ImGuiDir_Up, 0.25f, nullptr, &propertiesDockId);
-		controlsDockId = ImGui::DockBuilderSplitNode(entitiesDockId, ImGuiDir_Up, 0.19f, nullptr, &entitiesDockId);
+		controlsDockId = ImGui::DockBuilderSplitNode(entitiesDockId, ImGuiDir_Up, 0.4f, nullptr, &entitiesDockId);
 		assetsDockId = ImGui::DockBuilderSplitNode(propertiesDockId, ImGuiDir_Up, 0.5f, nullptr, &propertiesDockId);
 		propertiesDockId = ImGui::DockBuilderSplitNode(propertiesDockId, ImGuiDir_Up, 0.8f, nullptr, &metricsDockId);
 
@@ -2013,11 +2013,6 @@ void EditorUI::DrawControls(RenderDevice* device)
 	{
 		if (ImGui::Begin("Controls", &controlsOpen))
 		{
-			if (ImGui::Button("Reload Shaders"))
-			{
-				Renderer::Get().ReloadShaderPipelines();
-			}
-
 			static const char* toneMappers[] = {
 				"Disabled",
 				"ACES (Hill)",
@@ -2028,7 +2023,26 @@ void EditorUI::DrawControls(RenderDevice* device)
 			};
 			CvarHelpers::Combo("toneMapper", "Tone mapper", toneMappers, IM_ARRAYSIZE(toneMappers));
 
-			CvarHelpers::Slider("exposure", "Exposure", 0.f, 50.f);
+			CvarHelpers::Checkbox("autoExposure", "Auto exposure");
+			ImGui::SameLine();
+			ImGui::BeginDisabled(*CvarGet("toneMapper", int) == 0);  // Does nothing without a tone mapper.
+			CvarHelpers::Checkbox("exposureFusion", "Local tone mapping");
+			ImGui::EndDisabled();
+
+			if (AutoExposure::IsActive())
+			{
+				CvarHelpers::Slider("exposureCompensation", "Compensation", -5.f, 5.f);
+			}
+
+			else
+			{
+				CvarHelpers::Slider("exposure", "Exposure", 0.f, 50.f);
+			}
+
+			if (ImGui::Button("Reload Shaders"))
+			{
+				Renderer::Get().ReloadShaderPipelines();
+			}
 		}
 
 		ImGui::End();
