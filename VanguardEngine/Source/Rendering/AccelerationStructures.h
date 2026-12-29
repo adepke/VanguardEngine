@@ -12,14 +12,17 @@
 #include <array>
 #include <optional>
 #include <unordered_map>
+#include <vector>
 
 class RenderGraph;
 class MeshFactory;
+class MaterialFactory;
 
 struct AccelerationStructureResources
 {
 	bool valid = false;
 	RenderResource tlasTag;
+	std::vector<D3D12_RAYTRACING_INSTANCE_DESC> instances;  // Everything in the TLAS.
 };
 
 // BLAS built once per unique mesh and cached, TLAS built every frame.
@@ -53,5 +56,5 @@ public:
 	void Initialize(RenderDevice* inDevice);
 
 	// Builds any missing BLASes and rebuilds the TLAS.
-	AccelerationStructureResources Render(RenderGraph& graph, entt::registry& registry, MeshFactory& meshFactory, RenderResource meshPositionTag);
+	AccelerationStructureResources Render(RenderGraph& graph, entt::registry& registry, MeshFactory& meshFactory, const MaterialFactory& materialFactory, RenderResource meshPositionTag);
 };

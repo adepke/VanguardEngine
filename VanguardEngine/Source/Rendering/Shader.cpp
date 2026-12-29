@@ -76,7 +76,7 @@ void ReflectShader(std::unique_ptr<Shader>& inShader, ID3D12ShaderReflection* re
 	inShader->reflection.instructionCount = shaderDesc.InstructionCount;
 }
 
-std::unique_ptr<Shader> CompileShader(const std::filesystem::path& path, ShaderType type, std::string_view entry, const std::vector<ShaderMacro>& macros)
+std::unique_ptr<Shader> CompileShader(const std::filesystem::path& path, ShaderType type, std::string_view entry, const std::vector<ShaderMacro>& macros, bool forceOptimization)
 {
 	VGScopedCPUStat("Compile Shader");
 
@@ -166,7 +166,7 @@ std::unique_ptr<Shader> CompileShader(const std::filesystem::path& path, ShaderT
 #if BUILD_RELEASE
 	compileArguments.emplace_back(DXC_ARG_OPTIMIZATION_LEVEL3);  // Maximum optimization.
 #else
-	compileArguments.emplace_back(DXC_ARG_SKIP_OPTIMIZATIONS);  // Disable optimization.
+	compileArguments.emplace_back(forceOptimization ? DXC_ARG_OPTIMIZATION_LEVEL3 : DXC_ARG_SKIP_OPTIMIZATIONS);  // Disable optimization.
 #endif
 
 	// Shader macros.

@@ -23,7 +23,9 @@ uint32_t SearchVertexChannel(const std::string& name)
 
 // The render graph reads vertex data in this exact state. It has to match, see ReserveGeometryBuffer().
 constexpr auto vertexBufferState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-constexpr auto indexBufferState = D3D12_RESOURCE_STATE_INDEX_BUFFER;
+// Used for draws, acceleration structure builds, and by ray tracing shaders. The buffer always stays in this state, so don't declare it
+// in the render graph, since that would transition to just one of these.
+constexpr auto indexBufferState = D3D12_RESOURCE_STATE_INDEX_BUFFER | vertexBufferState;
 
 constexpr size_t initialGeometryBufferBytes = 16 * 1024 * 1024;
 constexpr size_t geometryBufferAlignment = 64 * 1024;
@@ -141,7 +143,7 @@ MeshFactory::MeshFactory(RenderDevice* inDevice)
 	// These grow on demand.
 	vertexPositionBuffer = CreateGeometryBuffer(initialGeometryBufferBytes, BindFlag::ShaderResource, vertexBufferState, VGText("Vertex position buffer"));
 	vertexExtraBuffer = CreateGeometryBuffer(initialGeometryBufferBytes, BindFlag::ShaderResource, vertexBufferState, VGText("Vertex extra attributes buffer"));
-	indexBuffer = CreateGeometryBuffer(initialGeometryBufferBytes, BindFlag::IndexBuffer, indexBufferState, VGText("Index buffer"));
+	indexBuffer = CreateGeometryBuffer(initialGeometryBufferBytes, BindFlag::IndexBuffer | BindFlag::ShaderResource, indexBufferState, VGText("Index buffer"));
 }
 
 MeshFactory::~MeshFactory()

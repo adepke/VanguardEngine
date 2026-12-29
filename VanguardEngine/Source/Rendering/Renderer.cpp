@@ -302,10 +302,6 @@ BufferHandle Renderer::CreateLightBuffer(const entt::registry& registry)
 	size_t index = 0;
 	lightView.each([&](auto entity, const auto& transform, const auto& light)
 	{
-		const auto direction = XMVector3Rotate(XMVectorSet(1.f, 0.f, 0.f, 0.f), XMQuaternionRotationRollPitchYaw(transform.rotation.x, transform.rotation.y, -transform.rotation.z));
-		XMFLOAT3 directionUnpacked;
-		XMStoreFloat3(&directionUnpacked, direction);
-
 		// Directional light colors are a multiplier against the sun, so intensity doesn't apply to them.
 		const float intensity = light.type == LightType::Point ? light.intensity : 1.f;
 
@@ -314,7 +310,7 @@ BufferHandle Renderer::CreateLightBuffer(const entt::registry& registry)
 			.type = static_cast<uint32_t>(light.type),
 			.color = { light.color.x * intensity, light.color.y * intensity, light.color.z * intensity },
 			.luminance = 1.f,  // #TEMP
-			.direction = directionUnpacked,
+			.direction = ComputeLightDirection(transform),
 			.radius = light.ComputeRadius(lightCutoff)
 		};
 
@@ -439,6 +435,7 @@ void Renderer::Initialize(std::unique_ptr<WindowFrame>&& inWindow, std::unique_p
 	clouds.Initialize(device.get());
 	accelerationStructures.Initialize(device.get());
 	rayTracedShadows.Initialize(device.get());
+	pathTracer.Initialize(device.get());
 	participatingMedia.Initialize(device.get());
 	DebugDraw::Get().Initialize(device.get());
 
@@ -487,6 +484,7 @@ void Renderer::Render(entt::registry& registry)
 	{
 		device->Synchronize();
 		renderGraphResources.DiscardPipelines();
+		pathTracer.Invalidate();
 		shouldReloadShaders = false;
 	}
 
@@ -512,7 +510,8 @@ void Renderer::Render(entt::registry& registry)
 
 	graph.Tag(backBufferTag, ResourceTag::BackBuffer);
 
-	auto mediaResources = participatingMedia.Import(graph);
+	const auto mediaNoiseTag = participatingMedia.ImportNoise(graph);
+	auto mediaResources = participatingMedia.Import(graph, mediaNoiseTag);
 
 	auto lastFrameHiZ = occlusionCulling.GetLastFrameHiZ();
 
@@ -628,7 +627,7 @@ void Renderer::Render(entt::registry& registry)
 	// #TODO: Don't have this here.
 	const auto clusterResources = clusteredCulling.Render(graph, registry, cameraBufferTag, depthStencilTag, lightBufferTag, instanceBufferTag, meshResources, meshIndirectCulledRenderArgsTag, mediaResources);
 
-	const auto asResources = accelerationStructures.Render(graph, registry, *meshFactory, meshResources.positionTag);
+	const auto asResources = accelerationStructures.Render(graph, registry, *meshFactory, *materialFactory, meshResources.positionTag);
 	std::optional<RenderResource> sunShadowTag;
 	const bool hasSun = registry.valid(atmosphere.sunLight) && registry.all_of<LightComponent>(atmosphere.sunLight);
 	if (hasSun && asResources.valid && *CvarGet("rtShadowsEnabled", int) != 0)
@@ -833,8 +832,46 @@ void Renderer::Render(entt::registry& registry)
 	atmosphere.Render(graph, atmosphereResources, cloudResources, cameraBufferTag, depthStencilTag, outputHDRTag, asResources, mediaVolumeTag,
 		mediaResources ? mediaResources->shadows : std::nullopt, registry);
 
+	const float pathTracerSplit = *CvarGet("pathTracerSplit", float);
+	std::optional<RenderResource> pathTracedHDRTag;
+	if (pathTracer.IsEnabled())
+	{
+		// Keep the samples if the split is only temporarily at the end.
+		if (pathTracerSplit < 1.f)
+		{
+			pathTracedHDRTag = pathTracer.Render(graph, registry, atmosphere.model, asResources, PathTracerInputs{
+				.cameraBuffer = cameraBufferTag,
+				.objectBuffer = instanceBufferTag,
+				.vertexPositionBuffer = meshResources.positionTag,
+				.vertexExtraBuffer = meshResources.extraTag,
+				.materialBuffer = materialBufferTag,
+				.atmosphereBuffer = atmosphereResources.modelBuffer,
+				.indexBuffer = meshFactory->indexBuffer,
+				.materialVersion = materialFactory->GetVersion(),
+				.mediaVolumes = participatingMedia.GetAllVolumes(),
+				.mediaNoise = mediaNoiseTag,
+				.clouds = cloudResources,
+				.weather = weatherComp,
+				.cloudDensityMultiplier = clouds.densityMultiplier
+			});
+		}
+	}
+
+	else
+	{
+		pathTracer.Release();
+	}
+
 	// #TODO: Don't have this here.
-	bloom.Render(graph, outputHDRTag);
+	const bool captureHDR = capturePending && capturePath.extension() == ".pfm";
+	if (!captureHDR)
+	{
+		bloom.Render(graph, outputHDRTag);
+		if (pathTracedHDRTag)
+		{
+			bloom.Render(graph, *pathTracedHDRTag);
+		}
+	}
 
 	// #TODO: unify with other debug overlays, have the editor control this not a cvar.
 	if (*CvarGet("rtDebugView", int) > 0)
@@ -847,6 +884,10 @@ void Renderer::Render(entt::registry& registry)
 		.format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
 	}, VGText("Output LDR sRGB"));
 	postProcessPass.Read(outputHDRTag, ResourceBind::SRV);
+	if (pathTracedHDRTag)
+	{
+		postProcessPass.Read(*pathTracedHDRTag, ResourceBind::SRV);
+	}
 	postProcessPass.Output(outputLDRTag, OutputBind::RTV, LoadType::Clear);
 	postProcessPass.Bind([&](CommandList& list, RenderPassResources& resources)
 	{
@@ -861,12 +902,15 @@ void Renderer::Render(entt::registry& registry)
 			uint32_t mainOutput;
 			uint32_t toneMapper;
 			float exposure;
-			float padding;
+			float pathTracerSplit;
+			uint32_t pathTracerOutput;
 		} bindData;
 
 		bindData.mainOutput = resources.Get(outputHDRTag);
 		bindData.toneMapper = static_cast<uint32_t>(*CvarGet("toneMapper", int));
 		bindData.exposure = *CvarGet("exposure", float);
+		bindData.pathTracerSplit = pathTracedHDRTag ? pathTracerSplit : 2.f;  // Never reached if there's nothing to show.
+		bindData.pathTracerOutput = pathTracedHDRTag ? resources.Get(*pathTracedHDRTag) : 0;
 		list.BindConstants("bindData", bindData);
 
 		list.DrawFullscreenQuad();
@@ -935,13 +979,16 @@ void Renderer::Render(entt::registry& registry)
 	// #TODO: bundle this into the present pass?
 	if (capturePending)
 	{
+		// The split doesn't exist in HDR, so use whichever covers more of the image.
+		const auto captureTag = !captureHDR ? outputLDRTag : pathTracedHDRTag && pathTracerSplit <= 0.5f ? *pathTracedHDRTag : outputHDRTag;
+
 		auto& capturePass = graph.AddPass("Frame Capture", ExecutionQueue::Graphics);
-		capturePass.Read(outputLDRTag, ResourceBind::Common);
+		capturePass.Read(captureTag, ResourceBind::Common);
 		// Similar to the present pass, use the back buffer to ensure this pass runs at the end of the graph.
 		capturePass.Read(backBufferTag, ResourceBind::Common);
-		capturePass.Bind([&](CommandList& list, RenderPassResources& resources)
+		capturePass.Bind([&, captureTag](CommandList& list, RenderPassResources& resources)
 		{
-			pendingCapture = TextureCapture::Enqueue(*device, list, resources.GetTexture(outputLDRTag));
+			pendingCapture = TextureCapture::Enqueue(*device, list, resources.GetTexture(captureTag));
 		});
 	}
 
@@ -968,8 +1015,8 @@ void Renderer::Render(entt::registry& registry)
 			videoMemory.usage / (1024 * 1024), videoMemory.budget / (1024 * 1024), videoMemory.capacity / (1024 * 1024));
 
 		// Lists executed, now safe the resolve.
-		const auto pngBytes = TextureCapture::Resolve(*device, pendingCapture);
-		lastCaptureSucceeded = TextureCapture::WritePngFile(capturePath, pngBytes);
+		const auto fileBytes = captureHDR ? TextureCapture::ResolvePfm(*device, pendingCapture) : TextureCapture::Resolve(*device, pendingCapture);
+		lastCaptureSucceeded = TextureCapture::WriteImageFile(capturePath, fileBytes);
 		if (lastCaptureSucceeded)
 		{
 			VGLog(logRendering, "Captured frame to '{}'.", capturePath.generic_wstring());

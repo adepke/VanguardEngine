@@ -237,7 +237,8 @@ void AssetManager::Update()
 		if (resourceManager.Valid(resource))
 		{
 			resourceManager.WriteMips(resource, texture.data.data);
-			device->GetDirectList().TransitionBarrier(resource, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+			// Non pixel state so path tracer can read too.
+			device->GetDirectList().TransitionBarrier(resource, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 			texture.bindlessIndex = resourceManager.Get(resource).SRV->bindlessIndex;
 		}
 
@@ -286,5 +287,5 @@ void AssetManager::Update()
 
 	device->GetResourceManager().Write(materialBuffer, materialData, bufferIndex * sizeof(MaterialData));
 
-	Renderer::Get().materialFactory->MarkLoaded();
+	Renderer::Get().materialFactory->MarkLoaded(bufferIndex, materialData.flags);
 }

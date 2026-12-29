@@ -54,6 +54,7 @@ void EditorUI::DrawMenu()
 			ImGui::MenuItem("Atmosphere Controls", nullptr, &atmosphereControlsOpen);
 			ImGui::MenuItem("Bloom Controls", nullptr, &bloomControlsOpen);
 			ImGui::MenuItem("Shadow Controls", nullptr, &shadowControlsOpen);
+			ImGui::MenuItem("Path Tracer Controls", nullptr, &pathTracerControlsOpen);
 			ImGui::MenuItem("Render Visualizer", nullptr, &renderVisualizerOpen);
 			ImGui::MenuItem("Scene Selector", nullptr, &sceneSelectorOpen);
 			ImGui::MenuItem("Models", nullptr, &modelBrowserOpen);
@@ -1010,6 +1011,7 @@ void EditorUI::DrawLayout()
 		ImGui::DockBuilderDockWindow("Sky Atmosphere", entitiesDockId);
 		ImGui::DockBuilderDockWindow("Bloom", entitiesDockId);
 		ImGui::DockBuilderDockWindow("Shadows", entitiesDockId);
+		ImGui::DockBuilderDockWindow("Path Tracer", entitiesDockId);
 		ImGui::DockBuilderDockWindow("Render Visualizer", propertiesDockId);
 		ImGui::DockBuilderDockWindow("Scene Selector", assetsDockId);
 		ImGui::DockBuilderDockWindow("Models", assetsDockId);
@@ -1217,13 +1219,13 @@ void EditorUI::DrawSceneToolbar(const ImVec2& viewportMin, const ImVec2& viewpor
 {
 	const float buttonSize = 28.f;
 	const float buttonSpacing = 4.f;     // Spacing between adjacent buttons in the same group.
-	const float groupSpacing = 10.f;     // Wider gap between the grid button and the gizmo cluster.
+	const float groupSpacing = 10.f;     // Wider gap between the view buttons and the gizmo cluster.
 	const float padding = 12.f;          // Distance from the scene viewport edges.
 	const float fadedOpacity = 0.25f;    // Baseline opacity when the cursor is far away.
 	const float proximityRadius = 80.f;  // Distance at which the toolbar starts to fade in.
 
-	// 1 grid button + 3 gizmo mode buttons.
-	const float toolbarWidth = buttonSize * 4.f + buttonSpacing * 3.f + groupSpacing;
+	// Path tracer and grid buttons + 3 gizmo mode buttons.
+	const float toolbarWidth = buttonSize * 5.f + buttonSpacing * 3.f + groupSpacing;
 	const float toolbarHeight = buttonSize;
 
 	const ImVec2 toolbarPos = {
@@ -1256,8 +1258,17 @@ void EditorUI::DrawSceneToolbar(const ImVec2& viewportMin, const ImVec2& viewpor
 
 	// SetCursorPos expects window-local coordinates. The scene window does not scroll, so
 	// converting the screen-space toolbar position with GetWindowPos is sufficient.
-	bool gridEnabled = *CvarGet("referenceGridEnabled", int) != 0;
 	ImGui::SetCursorPos(ImVec2{ toolbarPos.x - ImGui::GetWindowPos().x, toolbarPos.y - ImGui::GetWindowPos().y });
+	const bool pathTracerSupported = Renderer::Get().pathTracer.IsSupported();
+	const bool pathTracerEnabled = Renderer::Get().pathTracer.IsEnabled();
+	const char* pathTracerTooltip = pathTracerSupported ? "Toggle path traced reference" : "Path tracing unsupported";
+	if (ImGui::FloatingIconButton((char*)ICON_FA_COLUMNS, pathTracerTooltip, pathTracerEnabled, sceneToolbarOpacity, { buttonSize, buttonSize }) && pathTracerSupported)
+	{
+		CvarSet("pathTracerEnabled", pathTracerEnabled ? 0 : 1);
+	}
+
+	ImGui::SameLine(0.f, buttonSpacing);
+	bool gridEnabled = *CvarGet("referenceGridEnabled", int) != 0;
 	if (ImGui::FloatingIconButton((char*)ICON_FA_BORDER_ALL, "Toggle reference grid", gridEnabled, sceneToolbarOpacity, { buttonSize, buttonSize }))
 	{
 		CvarSet("referenceGridEnabled", gridEnabled ? 0 : 1);
@@ -1280,6 +1291,76 @@ void EditorUI::DrawSceneToolbar(const ImVec2& viewportMin, const ImVec2& viewpor
 	}
 
 	ImGui::PopStyleVar();
+}
+
+void EditorUI::DrawPathTracerDivider(const PathTracer& pathTracer, const ImVec2& viewportMin, const ImVec2& viewportMax, bool interactive)
+{
+	pathTracerDividerHovered = false;
+
+	if (!pathTracer.IsEnabled())
+		return;
+
+	const float handleWidth = 14.f;
+	const float handleHeight = 40.f;
+	const float snapDistance = 12.f;  // Makes it easy to get rid of one of the images entirely.
+	const float width = viewportMax.x - viewportMin.x;
+
+	// The split is relative to the whole image, but the window only shows the middle of it.
+	const float visibleUV = std::max(1.f - 2.f * sceneWidthUV, 1e-4f);
+	float position = std::clamp((*CvarGet("pathTracerSplit", float) - sceneWidthUV) / visibleUV, 0.f, 1.f) * width;
+
+	// The whole height can be dragged. Keep it inside of the window at the edges, so that it can always be brought back.
+	const auto getHandleCenter = [&]() { return viewportMin.x + std::clamp(position, handleWidth * 0.5f, std::max(width - handleWidth * 0.5f, handleWidth * 0.5f)); };
+
+	// Give the gizmo priority, but don't let go of the divider when it's dragged across the gizmo.
+	const bool wasActive = ImGui::GetActiveID() == ImGui::GetID("##PathTracerDivider");
+	if (interactive && (wasActive || (!ImGuizmo::IsOver() && !ImGuizmo::IsUsing())))
+	{
+		ImGui::SetCursorScreenPos({ getHandleCenter() - handleWidth * 0.5f, viewportMin.y });
+		ImGui::InvisibleButton("##PathTracerDivider", { handleWidth, viewportMax.y - viewportMin.y });
+		pathTracerDividerHovered = ImGui::IsItemHovered() || ImGui::IsItemActive();
+
+		if (pathTracerDividerHovered)
+		{
+			ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+		}
+
+		if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.f))
+		{
+			position = ImGui::GetMousePos().x - viewportMin.x;
+			float split = sceneWidthUV + position / width * visibleUV;
+			if (position < snapDistance)
+			{
+				position = 0.f;
+				split = 0.f;
+			}
+			else if (position > width - snapDistance)
+			{
+				position = width;
+				split = 1.f;
+			}
+			CvarSet("pathTracerSplit", split);
+		}
+	}
+
+	auto* drawList = ImGui::GetWindowDrawList();
+	const float line = viewportMin.x + position;
+	const auto color = IM_COL32(255, 255, 255, pathTracerDividerHovered ? 255 : 160);
+	drawList->AddLine({ line, viewportMin.y }, { line, viewportMax.y }, color, pathTracerDividerHovered ? 2.f : 1.f);
+
+	// Only show the handle while the cursor is in the scene, or if it's being dragged out of it.
+	const bool cursorInScene = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+		ImGui::IsMouseHoveringRect(viewportMin, viewportMax);
+	if (interactive && (cursorInScene || pathTracerDividerHovered))
+	{
+		const ImVec2 center{ getHandleCenter(), (viewportMin.y + viewportMax.y) * 0.5f };
+		const ImVec2 extent{ handleWidth * 0.5f, handleHeight * 0.5f };
+		drawList->AddRectFilled(center - extent, center + extent, color, 4.f);
+		for (const float offset : { -2.f, 2.f })
+		{
+			drawList->AddLine({ center.x + offset, center.y - 8.f }, { center.x + offset, center.y + 8.f }, IM_COL32(40, 40, 40, 255));
+		}
+	}
 }
 
 void EditorUI::UpdateVideoMemory(const RenderDevice& device)
@@ -1489,14 +1570,17 @@ void EditorUI::DrawScene(RenderDevice* device, entt::registry& registry, Texture
 		DrawSelectionGizmo(registry);
 
 		// Only draw the toolbar if not in control.
-		if (registry.view<const ControlComponent>().size() == 0)
+		const bool inControl = registry.view<const ControlComponent>().size() > 0;
+		if (!inControl)
 		{
 			DrawSceneToolbar(sceneViewportMin, sceneViewportMax);
 		}
 
+		DrawPathTracerDivider(Renderer::Get().pathTracer, sceneViewportMin, sceneViewportMax, !inControl);
+
 		// Double clicking the viewport grants control.
 		const bool shouldReacquireControl = consoleClosedThisFrame && consoleInputFocus;
-		if ((ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ImGui::IsWindowHovered(ImGuiHoveredFlags_None)) || shouldReacquireControl)
+		if ((ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ImGui::IsWindowHovered(ImGuiHoveredFlags_None) && !pathTracerDividerHovered) || shouldReacquireControl)
 		{
 			// #TODO: Grant control to only the camera that the viewport is linked to, not every camera-owning entity.
 			registry.view<const CameraComponent>().each([&](auto entity, const auto&)
@@ -1515,6 +1599,7 @@ void EditorUI::DrawScene(RenderDevice* device, entt::registry& registry, Texture
 			!ImGuizmo::IsOver() &&
 			!ImGuizmo::IsUsing() &&
 			!ImGui::IsMouseHoveringRect(sceneToolbarMin, sceneToolbarMax, false) &&
+			!pathTracerDividerHovered &&
 			registry.view<const ControlComponent>().size() == 0)
 		{
 			const ImVec2 mouseLocal = ImGui::GetMousePos() - sceneViewportMin;
@@ -2386,6 +2471,46 @@ void EditorUI::DrawShadowControls()
 			CvarHelpers::Slider("rtShadowSpatialRadius", "RT denoise spatial radius", 0, 12);
 			ImGui::Separator();
 			CvarHelpers::Checkbox("rtDebugView", "Debugging");
+			ImGui::EndDisabled();
+		}
+
+		ImGui::End();
+	}
+}
+
+void EditorUI::DrawPathTracerControls(const PathTracer& pathTracer)
+{
+	if (pathTracerControlsOpen)
+	{
+		if (ImGui::Begin("Path Tracer", &pathTracerControlsOpen))
+		{
+			if (!pathTracer.IsSupported())
+			{
+				ImGui::TextWrapped("Requires ray tracing, which is disabled or not supported.");
+			}
+
+			ImGui::BeginDisabled(!pathTracer.IsSupported());
+			CvarHelpers::Checkbox("pathTracerEnabled", "Enabled");
+			ImGui::Text("Samples per pixel: %u", pathTracer.GetSampleCount());
+			ImGui::Separator();
+			CvarHelpers::Slider("pathTracerSplit", "Split", 0.f, 1.f);
+			CvarHelpers::Slider("pathTracerSamplesPerFrame", "Samples per frame", 1, 16);
+			CvarHelpers::Slider("pathTracerMaxBounces", "Max bounces", 0, 1024);
+			CvarHelpers::Checkbox("pathTracerJitter", "Antialiasing");
+
+			if (ImGui::CollapsingHeader("Validation"))
+			{
+				constexpr const char* materialModes[] = { "Normal", "No multiple scattering", "Only diffuse" };
+				constexpr const char* samplers[] = { "Sobol", "White noise" };
+				constexpr const char* sunSampling[] = { "MIS", "Only light", "Only BSDF" };
+				constexpr const char* channels[] = { "All", "Red", "Green", "Blue" };
+
+				CvarHelpers::Checkbox("pathTracerFurnace", "White furnace");
+				CvarHelpers::Combo("pathTracerMaterialMode", "Materials", materialModes, static_cast<int>(std::size(materialModes)));
+				CvarHelpers::Combo("pathTracerSampler", "Random numbers", samplers, static_cast<int>(std::size(samplers)));
+				CvarHelpers::Combo("pathTracerSunSampling", "Sun sampling", sunSampling, static_cast<int>(std::size(sunSampling)));
+				CvarHelpers::Combo("pathTracerColorChannel", "Color channel", channels, static_cast<int>(std::size(channels)));
+			}
 			ImGui::EndDisabled();
 		}
 

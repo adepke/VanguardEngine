@@ -29,6 +29,9 @@ struct CloudResources
 	RenderResource cloudsDepth;
 	RenderResource cloudsCirrus;
 	RenderResource weather;
+	RenderResource baseShapeNoise;
+	RenderResource detailShapeNoise;
+	RenderResource curlNoise;
 	std::optional<CloudShadowResources> shadows;
 };
 

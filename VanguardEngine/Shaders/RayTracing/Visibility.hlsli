@@ -12,7 +12,7 @@ bool TraceVisibility(RaytracingAccelerationStructure accelerationStructure, floa
 	ray.TMin = minimumDistance;
 	ray.TMax = maximumDistance;
 
-	RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
+	RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
 	query.TraceRayInline(accelerationStructure, RAY_FLAG_NONE, 0xFF, ray);
 	query.Proceed();
 

@@ -139,7 +139,8 @@ struct ObjectData
 	XMFLOAT3 boundingSphereCenter;  // Local space.
 	float boundingSphereRadius;  // World space.
 	uint32_t materialIndex;
-	XMFLOAT3 padding;
+	uint32_t indexOffset;  // First index in the index buffer. Only needed for ray tracing, draws get this from the indirect arguments.
+	XMFLOAT2 padding;
 };
 
 struct MeshIndirectArgument

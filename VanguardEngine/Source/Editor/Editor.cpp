@@ -137,6 +137,7 @@ void Editor::Render(RenderGraph& graph, RenderDevice& device, Renderer& renderer
 			ui->DrawAtmosphereControls(&device, registry, renderer.atmosphere, renderer.clouds, resources.GetTexture(weather));
 			ui->DrawBloomControls(renderer.bloom);
 			ui->DrawShadowControls();
+			ui->DrawPathTracerControls(renderer.pathTracer);
 			ui->DrawRenderVisualizer(&device, renderer.clusteredCulling, overlayHandle);
 			ui->DrawModelBrowser();
 

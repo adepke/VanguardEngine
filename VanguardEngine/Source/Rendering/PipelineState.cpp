@@ -158,7 +158,7 @@ void PipelineState::CreateShaders(RenderDevice& device, const std::vector<Shader
 
 	else
 	{
-		computeShader = std::move(CompileShader(shadersPath / computeDescription.shader.first, ShaderType::Compute, computeDescription.shader.second, macros));
+		computeShader = std::move(CompileShader(shadersPath / computeDescription.shader.first, ShaderType::Compute, computeDescription.shader.second, macros, computeDescription.forceOptimization));
 	}
 }
 

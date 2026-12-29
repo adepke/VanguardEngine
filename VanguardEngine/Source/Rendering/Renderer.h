@@ -21,6 +21,7 @@
 #include <Rendering/Clouds.h>
 #include <Rendering/AccelerationStructures.h>
 #include <Rendering/Shadows.h>
+#include <Rendering/PathTracer.h>
 #include <Rendering/ParticipatingMedia.h>
 #include <Rendering/TextureCapture.h>
 #include <Utility/SlotAllocator.h>
@@ -57,6 +58,7 @@ public:
 	Clouds clouds;
 	AccelerationStructures accelerationStructures;
 	RayTracedShadows rayTracedShadows;
+	PathTracer pathTracer;
 	ParticipatingMedia participatingMedia;
 
 	size_t renderableCount = 0;
@@ -134,6 +136,7 @@ public:
 	void ResetAppTime();
 
 	// Called before rendering, requests that the upcoming frame get written to the specified file path.
+	// PNG files contain the final image, while PFM files contain the linear HDR scene before any post processing.
 	void RequestCapture(const std::filesystem::path& path);
 	// Checks if the previous capture was successful.
 	bool CaptureSucceeded() const noexcept { return lastCaptureSucceeded; }

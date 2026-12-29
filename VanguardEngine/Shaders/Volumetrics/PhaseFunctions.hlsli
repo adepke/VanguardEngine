@@ -68,23 +68,32 @@ float DrainePhase(float nu, float g, float alpha)
 // d ~= 5-15 um; cloud silver-lining d ~= 20-50 um.
 // The phase is a wD-weighted blend of an HG forward peak and a Draine lobe (capturing the bulk
 // shape) and matches >=95% of the energy of a tabulated Mie reference in the forward hemisphere.
-float JendersieDEonPhase(float nu, float dropletDiameter)
+struct JendersieDEonLobes
+{
+	float anisotropyHG;  // Strong, narrow forward peak.
+	float anisotropyDraine;  // Bulk shape, forward asymmetry plus the cos^2 angular term gives most of the off-peak distribution.
+	float alpha;  // cos^2 angular asymmetry of the Draine lobe.
+	float weightDraine;  // Versus the HG forward peak.
+};
+
+JendersieDEonLobes GetJendersieDEonLobes(float dropletDiameter)
 {
 	const float d = clamp(dropletDiameter, 5.0, 50.0);  // Authors' fit is valid for d in [5, 50] um.
 
-	// Forward HG lobe: strong, narrow forward peak.
-	const float gHG = exp(-0.0990567 / (d - 1.67154));
-	// Draine lobe: bulk shape (forward asymmetry plus the cos^2 angular term gives most of the
-	// off-peak distribution).
-	const float gD = exp(-2.20679 / (d + 3.91029) - 0.428934);
-	// cos^2 angular asymmetry of the Draine lobe.
-	const float alpha = exp(3.62489 - 8.29288 / (d + 5.52825));
-	// Weight of the Draine lobe vs the HG forward peak.
-	const float wD = exp(-0.599085 / (d - 0.641583) - 0.665888);
+	JendersieDEonLobes lobes;
+	lobes.anisotropyHG = exp(-0.0990567 / (d - 1.67154));
+	lobes.anisotropyDraine = exp(-2.20679 / (d + 3.91029) - 0.428934);
+	lobes.alpha = exp(3.62489 - 8.29288 / (d + 5.52825));
+	lobes.weightDraine = exp(-0.599085 / (d - 0.641583) - 0.665888);
+	return lobes;
+}
 
-	const float hg = HenyeyGreensteinPhase(nu, gHG);
-	const float draine = DrainePhase(nu, gD, alpha);
-	return (1.0 - wD) * hg + wD * draine;
+float JendersieDEonPhase(float nu, float dropletDiameter)
+{
+	const JendersieDEonLobes lobes = GetJendersieDEonLobes(dropletDiameter);
+	const float hg = HenyeyGreensteinPhase(nu, lobes.anisotropyHG);
+	const float draine = DrainePhase(nu, lobes.anisotropyDraine, lobes.alpha);
+	return (1.0 - lobes.weightDraine) * hg + lobes.weightDraine * draine;
 }
 
 #endif  // __PHASEFUNCTIONS_HLSLI__

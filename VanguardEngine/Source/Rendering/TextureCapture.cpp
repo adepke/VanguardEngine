@@ -10,11 +10,52 @@
 
 #include <stb_image_write.h>
 
+#include <DirectXPackedVector.h>
+
 #include <cstring>
 #include <fstream>
+#include <string>
 
 namespace TextureCapture
 {
+	// Strips the row pitch padding, and destroys the readback buffer.
+	static std::vector<uint8_t> ReadPacked(RenderDevice& device, PendingReadback& pending, size_t texelSize)
+	{
+		std::vector<uint8_t> packed;
+
+		if (!pending.valid)
+		{
+			return packed;
+		}
+
+		auto& resourceManager = device.GetResourceManager();
+
+		// #TODO: full sync is excessive, consider integrating with render graph to make this smarter.
+		device.Synchronize();
+
+		std::vector<uint8_t> rawBytes;
+		resourceManager.Read(pending.buffer, rawBytes);
+
+		if (!rawBytes.empty() && pending.width > 0 && pending.height > 0)
+		{
+			const size_t tightRowBytes = static_cast<size_t>(pending.width) * texelSize;
+			packed.resize(tightRowBytes * pending.height);
+			for (uint32_t row = 0; row < pending.height; ++row)
+			{
+				std::memcpy(
+					packed.data() + row * tightRowBytes,
+					rawBytes.data() + static_cast<size_t>(row) * pending.rowPitch,
+					tightRowBytes);
+			}
+		}
+
+		// Tear down the readback buffer.
+		resourceManager.Destroy(pending.buffer);
+		pending.valid = false;
+
+		return packed;
+	}
+
 	PendingReadback Enqueue(RenderDevice& device, CommandList& list, TextureHandle source)
 	{
 		PendingReadback pending;
@@ -70,35 +111,7 @@ namespace TextureCapture
 	{
 		std::vector<uint8_t> pngBytes;
 
-		if (!pending.valid)
-		{
-			return pngBytes;
-		}
-
-		auto& resourceManager = device.GetResourceManager();
-
-		// #TODO: full sync is excessive, consider integrating with render graph to make this smarter.
-		device.Synchronize();
-
-		std::vector<uint8_t> rawBytes;
-		resourceManager.Read(pending.buffer, rawBytes);
-
-		std::vector<uint8_t> packed;
-		if (!rawBytes.empty() && pending.width > 0 && pending.height > 0)
-		{
-			// Strip the GPU row-pitch padding so we hand stb_image_write a tightly packed RGBA8
-			// buffer matching the texture's logical width.
-			const size_t tightRowBytes = static_cast<size_t>(pending.width) * 4;
-			packed.resize(tightRowBytes * pending.height);
-			for (uint32_t row = 0; row < pending.height; ++row)
-			{
-				std::memcpy(
-					packed.data() + row * tightRowBytes,
-					rawBytes.data() + static_cast<size_t>(row) * pending.rowPitch,
-					tightRowBytes);
-			}
-		}
-
+		const auto packed = ReadPacked(device, pending, 4);
 		if (!packed.empty())
 		{
 			const auto writeFunction = [](void* context, void* data, int size)
@@ -117,16 +130,50 @@ namespace TextureCapture
 				static_cast<int>(pending.width * 4));
 		}
 
-		// Tear down the readback buffer and invalidate the pending state.
-		resourceManager.Destroy(pending.buffer);
 		pending = PendingReadback{};
 
 		return pngBytes;
 	}
 
-	bool WritePngFile(const std::filesystem::path& path, const std::vector<uint8_t>& pngBytes)
+	std::vector<uint8_t> ResolvePfm(RenderDevice& device, PendingReadback& pending)
 	{
-		if (pngBytes.empty())
+		std::vector<uint8_t> pfmBytes;
+
+		const auto packed = ReadPacked(device, pending, sizeof(DirectX::PackedVector::HALF) * 4);
+		if (!packed.empty())
+		{
+			// The negative scale means little endian.
+			const auto header = "PF\n" + std::to_string(pending.width) + " " + std::to_string(pending.height) + "\n-1.0\n";
+			pfmBytes.insert(pfmBytes.end(), header.begin(), header.end());
+
+			const size_t rowBytes = static_cast<size_t>(pending.width) * sizeof(float) * 3;
+			pfmBytes.resize(header.size() + rowBytes * pending.height);
+
+			const auto* texels = reinterpret_cast<const DirectX::PackedVector::HALF*>(packed.data());
+			std::vector<float> rowTexels(static_cast<size_t>(pending.width) * 3);
+			for (uint32_t row = 0; row < pending.height; ++row)
+			{
+				for (size_t x = 0; x < pending.width; ++x)
+				{
+					for (size_t channel = 0; channel < 3; ++channel)
+					{
+						rowTexels[x * 3 + channel] = DirectX::PackedVector::XMConvertHalfToFloat(texels[(row * static_cast<size_t>(pending.width) + x) * 4 + channel]);
+					}
+				}
+
+				// Rows are stored from bottom to top.
+				std::memcpy(pfmBytes.data() + header.size() + rowBytes * (pending.height - 1 - row), rowTexels.data(), rowBytes);
+			}
+		}
+
+		pending = PendingReadback{};
+
+		return pfmBytes;
+	}
+
+	bool WriteImageFile(const std::filesystem::path& path, const std::vector<uint8_t>& bytes)
+	{
+		if (bytes.empty())
 		{
 			return false;
 		}
@@ -143,7 +190,7 @@ namespace TextureCapture
 			return false;
 		}
 
-		file.write(reinterpret_cast<const char*>(pngBytes.data()), static_cast<std::streamsize>(pngBytes.size()));
+		file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
 		return static_cast<bool>(file);
 	}
 }

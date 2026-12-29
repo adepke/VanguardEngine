@@ -57,6 +57,8 @@ public:
 
 	void BindPipelineState(const PipelineState& state);
 	void BindPipeline(const RenderPipelineLayout& layout);
+	// False if the bound pipeline failed to compile. Work submitted with it is silently dropped.
+	bool HasValidPipeline() const;
 	void BindDescriptorAllocator(DescriptorAllocator& allocator, bool visibleHeap = true);
 	void BindConstants(const std::string& bindName, const std::vector<uint32_t>& data, size_t offset = 0);
 	template <typename T>

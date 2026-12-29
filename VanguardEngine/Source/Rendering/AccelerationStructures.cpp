@@ -5,6 +5,7 @@
 #include <Rendering/RenderGraph.h>
 #include <Rendering/RenderPass.h>
 #include <Rendering/MeshFactory.h>
+#include <Rendering/MaterialFactory.h>
 #include <Rendering/RenderComponents.h>
 #include <Rendering/Object.h>
 #include <Core/CoreComponents.h>
@@ -133,7 +134,7 @@ void AccelerationStructures::Initialize(RenderDevice* inDevice)
 	CvarCreate("rayTracingEnabled", "Gate for all ray tracing features. 0=off, 1=on", device->supportsRayTracing ? 1 : 0);
 }
 
-AccelerationStructureResources AccelerationStructures::Render(RenderGraph& graph, entt::registry& registry, MeshFactory& meshFactory, RenderResource meshPositionTag)
+AccelerationStructureResources AccelerationStructures::Render(RenderGraph& graph, entt::registry& registry, MeshFactory& meshFactory, const MaterialFactory& materialFactory, RenderResource meshPositionTag)
 {
 	VGScopedCPUStat("Acceleration Structures");
 
@@ -182,7 +183,7 @@ AccelerationStructureResources AccelerationStructures::Render(RenderGraph& graph
 			// mesh factory's shared buffers.
 			D3D12_RAYTRACING_GEOMETRY_DESC geometry{};
 			geometry.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
-			geometry.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;  // #TODO: Proper alpha-testing support.
+			geometry.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;  // Alpha tested instances override this, since materials aren't loaded yet.
 			geometry.Triangles.Transform3x4 = 0;
 			geometry.Triangles.IndexFormat = DXGI_FORMAT_R32_UINT;
 			geometry.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
@@ -253,7 +254,10 @@ AccelerationStructureResources AccelerationStructures::Render(RenderGraph& graph
 			instance.InstanceID = slot.baseSlot + (UINT)subsetIndex;
 			instance.InstanceMask = 0xFF;  // Could reserve a bit for "casts shadows" or such?
 			instance.InstanceContributionToHitGroupIndex = 0;  // Unused with inline ray tracing.
-			instance.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_NONE;
+			// Rays have to handle alpha testing themselves. The raster passes don't, and force everything to be opaque instead.
+			// #TODO: Alpha tested shadows in raster.
+			const bool alphaTested = materialFactory.GetFlags(subset.materialIndex) & (materialFlagAlphaMask | materialFlagAlphaBlend);
+			instance.Flags = alphaTested ? D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE : D3D12_RAYTRACING_INSTANCE_FLAG_NONE;
 			instance.AccelerationStructure = resourceManager.Get(
 				blasCache[mesh.globalOffset.position + subset.localOffset.position]).Native()->GetGPUVirtualAddress();
 
@@ -289,18 +293,14 @@ AccelerationStructureResources AccelerationStructures::Render(RenderGraph& graph
 	EnsureScratch(scratchBytes);
 
 	const auto tlasTag = graph.Import(tlas);
-	const auto indexBuffer = meshFactory.indexBuffer;
 
 	auto& asPass = graph.AddPass("Acceleration Structure Pass", ExecutionQueue::Compute);
 	asPass.Read(meshPositionTag, ResourceBind::SRV);
 	asPass.Write(tlasTag, ResourceBind::AS);
-	asPass.Bind([this, builds, tlasInputs, tlasScratchOffset, indexBuffer, instanceBuffer](CommandList& list, RenderPassResources& resources)
+	asPass.Bind([this, builds, tlasInputs, tlasScratchOffset, instanceBuffer](CommandList& list, RenderPassResources& resources)
 	{
 		auto& resourceManager = device->GetResourceManager();
 
-		// Temporarily take the index buffer out of the index buffer state for the building, restore afterwards
-		// since render graph won't do this for us.
-		list.TransitionBarrier(indexBuffer, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 		list.TransitionBarrier(scratch, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 		list.FlushBarriers();
 
@@ -330,13 +330,11 @@ AccelerationStructureResources AccelerationStructures::Render(RenderGraph& graph
 		tlasDescription.ScratchAccelerationStructureData = scratchAddress + tlasScratchOffset;
 
 		list.BuildAccelerationStructure(tlasDescription);
-
-		list.TransitionBarrier(indexBuffer, D3D12_RESOURCE_STATE_INDEX_BUFFER);
-		list.FlushBarriers();
 	});
 
 	return AccelerationStructureResources{
 		.valid = true,
-		.tlasTag = tlasTag
+		.tlasTag = tlasTag,
+		.instances = std::move(instances)
 	};
 }

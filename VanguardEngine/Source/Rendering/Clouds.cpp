@@ -616,5 +616,14 @@ CloudResources Clouds::Render(RenderGraph& graph, entt::registry& registry, cons
 	lastFrameScatteringUpscaled = cloudOutputUpscaled;
 	lastFrameDepthUpscaled = cloudDepthUpscaled;
 
-	return { cloudOutputUpscaled, cloudDepthUpscaled, cirrusTag, weatherTag, shadowResources };
+	return {
+		.cloudsScatteringTransmittance = cloudOutputUpscaled,
+		.cloudsDepth = cloudDepthUpscaled,
+		.cloudsCirrus = cirrusTag,
+		.weather = weatherTag,
+		.baseShapeNoise = baseShapeNoiseTag,
+		.detailShapeNoise = detailShapeNoiseTag,
+		.curlNoise = curlShapeNoiseTag,
+		.shadows = shadowResources
+	};
 }

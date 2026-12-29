@@ -8,6 +8,7 @@
 #include "Atmosphere/SkyVolume.hlsli"
 #include "Atmosphere/Visibility.hlsli"
 #include "Volumetrics/MediaVolume.hlsli"
+#include "Clouds/Cirrus.hlsli"
 
 struct BindData
 {
@@ -57,28 +58,7 @@ float3 SampleCirrusClouds(Texture2D<float4> cirrusTexture, float3 planetCenter, 
 	float distanceToLayer = topBoundaryIntersect.y;
 	hitPosition = rayDirection * distanceToLayer + cameraPosition;
 	
-	// Convert the hit position to global space instead of in atmosphere-local space, otherwise the spherical
-	// coordinates will not be correct. Note that the returned hit position is local space, so that the distance through
-	// the atmosphere is correct.
-	float3 hitGlobalSpace = hitPosition + planetCenter;
-	
-	// Convert the cartesian direction to normalized spherical coordinates.
-	// Note that the X axis is used as the polar axis, instead of Z to focus spherical distortion towards the horizon,
-	// instead of straight up.
-	const float radius = length(hitGlobalSpace);
-	const float theta = atan(hitGlobalSpace.y / hitGlobalSpace.z);
-	const float phi = acos(hitGlobalSpace.x / radius);
-	
-	const float uvScale = 120.f;
-	float2 uv = float2(-phi * uvScale, -theta * uvScale);
-	
-	// Apply wind by scrolling the UV coordinates. Wind tends to move faster as you get higher in the atmosphere,
-	// so scale faster than the rest of the clouds.
-	uv += bindData.wind * bindData.time * 0.038;
-	
-	float opacityScale = smoothstep(0.f, 0.4f, bindData.globalWeatherCoverage) * 0.15f;
-	
-	return cirrusTexture.Sample(bilinearWrap, uv).aaa * opacityScale;
+	return SampleCirrusOpacity(cirrusTexture, hitPosition, bindData.wind, bindData.time, bindData.globalWeatherCoverage).xxx;
 }
 
 #ifdef CLOUDS_DEBUG_SHADOW

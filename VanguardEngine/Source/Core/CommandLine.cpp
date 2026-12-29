@@ -8,6 +8,7 @@
 
 #include <string>
 #include <algorithm>
+#include <limits>
 #include <cwchar>
 #include <cwctype>
 
@@ -35,6 +36,24 @@ void ParseCommandLineOptions(const std::vector<std::wstring>& args)
 			return true;
 		};
 
+		const auto NextInteger = [&NextValue, &options](uint32_t& out)
+		{
+			std::wstring value;
+			if (NextValue(value))
+			{
+				wchar_t* end = nullptr;
+				const unsigned long parsed = std::wcstoul(value.c_str(), &end, 10);
+				if (end == value.c_str() || end == nullptr || *end != L'\0')
+				{
+					options.valid = false;
+				}
+				else
+				{
+					out = static_cast<uint32_t>(parsed);
+				}
+			}
+		};
+
 		if (arg == VGText("--headless"))
 		{
 			options.headless = true;
@@ -49,20 +68,15 @@ void ParseCommandLineOptions(const std::vector<std::wstring>& args)
 		}
 		else if (arg == VGText("--delay"))
 		{
-			std::wstring value;
-			if (NextValue(value))
-			{
-				wchar_t* end = nullptr;
-				const unsigned long parsed = std::wcstoul(value.c_str(), &end, 10);
-				if (end == value.c_str() || end == nullptr || *end != L'\0')
-				{
-					options.valid = false;
-				}
-				else
-				{
-					options.delayFrames = static_cast<uint32_t>(parsed);
-				}
-			}
+			NextInteger(options.delayFrames);
+		}
+		else if (arg == VGText("--pathtrace"))
+		{
+			options.pathTrace = true;
+		}
+		else if (arg == VGText("--samples"))
+		{
+			NextInteger(options.samples);
 		}
 		else if (arg == VGText("--scene"))
 		{
@@ -102,13 +116,20 @@ void ParseCommandLineOptions(const std::vector<std::wstring>& args)
 		}
 	}
 
-	// Check output is a PNG.
+	// Check output is a supported image format.
 	if (options.output.has_value())
 	{
-		if (options.output->extension().wstring() != VGText(".png"))
+		const auto extension = options.output->extension().wstring();
+		if (extension != VGText(".png") && extension != VGText(".pfm"))
 		{
 			options.valid = false;
 		}
+	}
+
+	// The limit is what fits into a cvar.
+	if (options.samples == 0 || options.samples > static_cast<uint32_t>(std::numeric_limits<int>::max()))
+	{
+		options.valid = false;
 	}
 
 	// Headless requires an ouput path.

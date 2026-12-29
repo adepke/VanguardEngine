@@ -141,6 +141,7 @@ void ParticipatingMedia::Update(const entt::registry& registry)
 	VGScopedCPUStat("Update Participating Media");
 
 	volumes.clear();
+	allVolumes.clear();
 
 	if (*CvarGet("mediaEnabled", int) == 0)
 	{
@@ -194,6 +195,8 @@ void ParticipatingMedia::Update(const entt::registry& registry)
 			.noiseOffset = { getNoiseOffset(media.noiseVelocity.x), getNoiseOffset(media.noiseVelocity.y), getNoiseOffset(media.noiseVelocity.z) }
 		};
 
+		allVolumes.emplace_back(volume);
+
 		const float distance = GetDistanceToVolume(volume, cameraPosition);
 		if (distance < mediaRange)
 		{
@@ -241,36 +244,20 @@ float ParticipatingMedia::GetFroxelSize(float fieldOfView)
 	return 2.f * std::tan(fieldOfView / 4.f) / (mediaVolumeHeight - 1.f);
 }
 
-std::optional<MediaResources> ParticipatingMedia::Import(RenderGraph& graph)
+std::optional<RenderResource> ParticipatingMedia::ImportNoise(RenderGraph& graph)
 {
-	if (volumes.empty())
+	if (allVolumes.empty())
 	{
 		return std::nullopt;
 	}
 
-	auto& resourceManager = device->GetResourceManager();
-
-	const auto volumeBuffer = resourceManager.Create(BufferDescription{
-		.updateRate = ResourceFrequency::Dynamic,
-		.bindFlags = BindFlag::ShaderResource,
-		.accessFlags = AccessFlag::CPUWrite,
-		.size = volumes.size(),
-		.stride = sizeof(MediaVolume)
-	}, VGText("Participating media volumes"));
-	resourceManager.AddFrameResource(device->GetFrameIndex(), volumeBuffer);
-	resourceManager.Write(volumeBuffer, volumes);
-
-	const MediaResources media{
-		.volumeCount = static_cast<uint32_t>(volumes.size()),
-		.volumeBuffer = graph.Import(volumeBuffer),
-		.noise = graph.Import(noise)
-	};
+	const auto noiseTag = graph.Import(noise);
 
 	if (noiseDirty)
 	{
 		auto& noisePass = graph.AddPass("Media Noise Pass", ExecutionQueue::Compute);
-		noisePass.Write(media.noise, TextureView{}.UAV("", 0));
-		noisePass.Bind([this, noiseTag = media.noise](CommandList& list, RenderPassResources& resources)
+		noisePass.Write(noiseTag, TextureView{}.UAV("", 0));
+		noisePass.Bind([this, noiseTag](CommandList& list, RenderPassResources& resources)
 		{
 			struct
 			{
@@ -292,7 +279,33 @@ std::optional<MediaResources> ParticipatingMedia::Import(RenderGraph& graph)
 		noiseDirty = false;
 	}
 
-	return media;
+	return noiseTag;
+}
+
+std::optional<MediaResources> ParticipatingMedia::Import(RenderGraph& graph, std::optional<RenderResource> noiseTag)
+{
+	if (volumes.empty() || !noiseTag)
+	{
+		return std::nullopt;
+	}
+
+	auto& resourceManager = device->GetResourceManager();
+
+	const auto volumeBuffer = resourceManager.Create(BufferDescription{
+		.updateRate = ResourceFrequency::Dynamic,
+		.bindFlags = BindFlag::ShaderResource,
+		.accessFlags = AccessFlag::CPUWrite,
+		.size = volumes.size(),
+		.stride = sizeof(MediaVolume)
+	}, VGText("Participating media volumes"));
+	resourceManager.AddFrameResource(device->GetFrameIndex(), volumeBuffer);
+	resourceManager.Write(volumeBuffer, volumes);
+
+	return MediaResources{
+		.volumeCount = static_cast<uint32_t>(volumes.size()),
+		.volumeBuffer = graph.Import(volumeBuffer),
+		.noise = *noiseTag
+	};
 }
 
 void ParticipatingMedia::RenderSunShadows(RenderGraph& graph, MediaResources& media, XMFLOAT3 sunDirection)

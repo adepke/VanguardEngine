@@ -20,6 +20,15 @@ inline XMMATRIX BuildObjectWorldMatrix(const TransformComponent& transform)
 	return scalingMat * rotationMat * translationMat;
 }
 
+inline XMFLOAT3 ComputeLightDirection(const TransformComponent& transform)
+{
+	const auto direction = XMVector3Rotate(XMVectorSet(1.f, 0.f, 0.f, 0.f), XMQuaternionRotationRollPitchYaw(transform.rotation.x, transform.rotation.y, -transform.rotation.z));
+
+	XMFLOAT3 result;
+	XMStoreFloat3(&result, direction);
+	return result;
+}
+
 inline ObjectData BuildObjectData(const TransformComponent& transform, const MeshComponent& mesh, size_t subsetIndex)
 {
 	const auto& subset = mesh.subsets[subsetIndex];
@@ -34,6 +43,7 @@ inline ObjectData BuildObjectData(const TransformComponent& transform, const Mes
 	instance.worldMatrix = worldMatrix;
 	instance.vertexMetadata = mesh.metadata;
 	instance.materialIndex = (uint32_t)subset.materialIndex;
+	instance.indexOffset = (uint32_t)((mesh.globalOffset.index + subset.localOffset.index) / sizeof(uint32_t));
 	instance.boundingSphereRadius = subset.boundingSphereRadius * MeshGeometry::MaxScaleAxis(worldMatrix);
 	instance.boundingSphereCenter = subset.boundingSphereCenter;
 

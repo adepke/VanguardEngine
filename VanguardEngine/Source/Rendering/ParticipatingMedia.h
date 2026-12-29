@@ -83,6 +83,7 @@ private:
 	RenderDevice* device = nullptr;
 
 	std::vector<MediaVolume> volumes;  // For the current frame, closest first.
+	std::vector<MediaVolume> allVolumes;  // Including those that are out of range.
 	bool reportedLimit = false;
 
 	TextureHandle noise;  // 3D, single channel.
@@ -125,8 +126,14 @@ public:
 	// Width and height of a froxel, relative to its distance from the camera.
 	static float GetFroxelSize(float fieldOfView);
 
+	// Imports the noise, and renders it the first time. Empty if there's no media at all.
+	std::optional<RenderResource> ImportNoise(RenderGraph& graph);
+
 	// Imports what's shared between all of the users of media. Empty if there's no media in range.
-	std::optional<MediaResources> Import(RenderGraph& graph);
+	std::optional<MediaResources> Import(RenderGraph& graph, std::optional<RenderResource> noiseTag);
+
+	// Every volume in the scene, without the limits on range and count.
+	const std::vector<MediaVolume>& GetAllVolumes() const { return allVolumes; }
 
 	// Renders the shadows that media casts from the sun, and adds them to the resources. Does nothing if the sun is below the horizon.
 	void RenderSunShadows(RenderGraph& graph, MediaResources& media, XMFLOAT3 sunDirection);

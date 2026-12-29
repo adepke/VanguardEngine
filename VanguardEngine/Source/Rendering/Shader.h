@@ -54,4 +54,4 @@ struct Shader
 	ShaderReflection reflection;
 };
 
-std::unique_ptr<Shader> CompileShader(const std::filesystem::path& path, ShaderType type, std::string_view entry, const std::vector<ShaderMacro>& macros);
+std::unique_ptr<Shader> CompileShader(const std::filesystem::path& path, ShaderType type, std::string_view entry, const std::vector<ShaderMacro>& macros, bool forceOptimization = false);

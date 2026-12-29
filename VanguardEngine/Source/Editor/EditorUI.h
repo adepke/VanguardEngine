@@ -29,6 +29,7 @@ class Atmosphere;
 class Clouds;
 class Bloom;
 class ClusteredLightCulling;
+class PathTracer;
 class CommandList;
 
 class EditorUI
@@ -51,6 +52,7 @@ private:
 	bool atmosphereControlsOpen = true;
 	bool bloomControlsOpen = true;
 	bool shadowControlsOpen = true;
+	bool pathTracerControlsOpen = true;
 	bool renderVisualizerOpen = true;
 	bool consoleOpen = false;
 	bool sceneSelectorOpen = true;
@@ -98,6 +100,10 @@ private:
 	// the picking code can suppress entity picks when a click lands on a toolbar button.
 	ImVec2 sceneToolbarMin = { 0.f, 0.f };
 	ImVec2 sceneToolbarMax = { 0.f, 0.f };
+
+	// If the cursor is on the divider between raster and the path tracer, so that clicking it doesn't do anything else.
+	bool pathTracerDividerHovered = false;
+	float pathTracerRestartTime = 0.f;  // How long the path tracer has been restarting every frame, in seconds.
 
 	// For now, only load scenes once on startup. #TODO: instead of a static list, listen for
 	// file changes in the Scenes folder, and reload on change.
@@ -149,6 +155,7 @@ private:
 	void DrawConsole(entt::registry& registry, const ImVec2& min, const ImVec2& max);
 	void DrawSelectionGizmo(entt::registry& registry);
 	void DrawSceneToolbar(const ImVec2& viewportMin, const ImVec2& viewportMax);
+	void DrawPathTracerDivider(const PathTracer& pathTracer, const ImVec2& viewportMin, const ImVec2& viewportMax, bool interactive);
 	void UpdateVideoMemory(const RenderDevice& device);
 	void DrawVideoMemoryWarning(const ImVec2& viewportMin, const ImVec2& viewportMax);
 	void DrawMaterialLoadingBanner(const ImVec2& viewportMin, const ImVec2& viewportMax);
@@ -182,6 +189,7 @@ public:
 	void DrawAtmosphereControls(RenderDevice* device, entt::registry& registry, Atmosphere& atmosphere, Clouds& clouds, TextureHandle weather);
 	void DrawBloomControls(Bloom& bloom);
 	void DrawShadowControls();
+	void DrawPathTracerControls(const PathTracer& pathTracer);
 	void DrawRenderVisualizer(RenderDevice* device, ClusteredLightCulling& clusteredCulling, TextureHandle overlay);
 	void DrawModelBrowser();
 

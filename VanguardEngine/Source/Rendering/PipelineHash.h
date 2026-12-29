@@ -148,7 +148,8 @@ namespace std
 			size_t seed = 0;
 			HashCombine(seed,
 				std::filesystem::hash_value(description.shader.first),
-				description.shader.second);
+				description.shader.second,
+				description.forceOptimization);
 			for (const auto& macro : description.macros)
 			{
 				HashCombine(seed, macro);

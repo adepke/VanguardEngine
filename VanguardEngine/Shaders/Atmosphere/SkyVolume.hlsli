@@ -18,10 +18,6 @@ static const float3 skyVolumeSize = float3(240.f, 136.f, 64.f);
 
 static const float skyVolumeRange = 128.f;
 
-// Geometry deeper than this below the planet surface is occluded by the planet. Geometry is allowed to dip below the surface a
-// bit, such as valleys below sea level, which should not be covered up.
-static const float planetOcclusionDepth = 1.f;
-
 float GetSkyVolumeSliceDistance(float slice)
 {
 	return FroxelQuadraticDistance(slice, skyVolumeSize.z, skyVolumeRange);

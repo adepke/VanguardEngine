@@ -19,16 +19,20 @@ namespace TextureCapture
 		BufferHandle buffer;
 		uint32_t width = 0;
 		uint32_t height = 0;
-		uint32_t rowPitch = 0;  // GPU row pitch of the readback buffer (>= width * 4, 256-aligned).
+		uint32_t rowPitch = 0;  // GPU row pitch of the readback buffer (>= width * texel size, 256-aligned).
 		bool valid = false;
 	};
 
-	// Enqueues a RGBA8 texture into a readback buffer. Resolve must be called after the GPU executed the list.
+	// Enqueues a texture into a readback buffer. One of the resolve functions must be called after the GPU executed the list.
 	PendingReadback Enqueue(RenderDevice& device, CommandList& list, TextureHandle source);
 
-	// Does a full GPU sync and resolves the readback into tight packed PNG bytes.
+	// Does a full GPU sync and resolves the readback of an RGBA8 texture into tight packed PNG bytes.
 	std::vector<uint8_t> Resolve(RenderDevice& device, PendingReadback& pending);
 
-	// Writes resolved PNG bytes to a file.
-	bool WritePngFile(const std::filesystem::path& path, const std::vector<uint8_t>& pngBytes);
+	// Does a full GPU sync and resolves the readback of an RGBA16F texture into PFM bytes. This is a simple image format that
+	// stores 32-bit floats, so nothing is lost.
+	std::vector<uint8_t> ResolvePfm(RenderDevice& device, PendingReadback& pending);
+
+	// Writes resolved bytes to a file.
+	bool WriteImageFile(const std::filesystem::path& path, const std::vector<uint8_t>& bytes);
 }

@@ -133,6 +133,12 @@ public:
 		std::get<ComputeDesc>(description).shader = shader;
 		return *this;
 	}
+	RenderPipelineLayout& ForceOptimization()
+	{
+		InitDefaultCompute();
+		std::get<ComputeDesc>(description).forceOptimization = true;
+		return *this;
+	}
 	RenderPipelineLayout& BlendMode(bool enabled, BlendMode mode)
 	{
 		InitDefaultGraphics();

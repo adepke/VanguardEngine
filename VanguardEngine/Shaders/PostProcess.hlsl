@@ -8,7 +8,8 @@ struct BindData
 	uint mainOutput;
 	uint toneMapper;  // Tone mapping function
 	float exposure;
-	float padding;
+	float pathTracerSplit;  // Everything to the right of this uses the path traced image instead.
+	uint pathTracerOutput;
 };
 
 ConstantBuffer<BindData> bindData : register(b0);
@@ -37,7 +38,7 @@ PSInput VSMain(VSInput input)
 [RootSignature(RS)]
 float4 PSMain(PSInput input) : SV_Target
 {
-	Texture2D<float4> mainOutput = ResourceDescriptorHeap[bindData.mainOutput];
+	Texture2D<float4> mainOutput = ResourceDescriptorHeap[NonUniformResourceIndex(input.uv.x >= bindData.pathTracerSplit ? bindData.pathTracerOutput : bindData.mainOutput)];
 	const float4 mainOutputHDR = mainOutput.Sample(bilinearWrap, input.uv);
 
 	// Apply scene exposure prior to tone mapping.

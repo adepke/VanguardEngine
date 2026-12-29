@@ -328,7 +328,7 @@ bool EngineBoot()
 
 	if (!GCommandLineOptions.valid)
 	{
-		VGLogError(logCore, "Invalid command line arguments. Expected: [--headless] [--output <file.png>] [--delay <frames>] [--scene <file>] [--pix] [--profile] [--cvar <name=value>]");
+		VGLogError(logCore, "Invalid command line arguments. Expected: [--headless] [--output <file.png|file.pfm>] [--delay <frames>] [--pathtrace] [--samples <count>] [--scene <file>] [--pix] [--profile] [--cvar <name=value>]");
 		return false;
 	}
 
@@ -376,6 +376,21 @@ bool EngineBoot()
 	{
 		VGLogError(logCore, "One or more command line console variable overrides were invalid.");
 		return false;
+	}
+
+	if (GCommandLineOptions.pathTrace)
+	{
+		if (!Renderer::Get().pathTracer.IsSupported())
+		{
+			VGLogError(logCore, "--pathtrace was requested, but ray tracing is disabled or not supported on this device.");
+			return false;
+		}
+
+		// Headless waits until the scene is ready before path tracing.
+		if (!GCommandLineOptions.headless)
+		{
+			CvarSet("pathTracerEnabled", 1);
+		}
 	}
 
 	// Check if a specific scene has been requested, otherwise go to the default.
@@ -426,6 +441,62 @@ bool HandleMessages()
 	return false;
 }
 
+// Path traces the scene as it is right now, without advancing time.
+bool CapturePathTraced(const std::filesystem::path& output, uint32_t samples)
+{
+	CvarSet("pathTracerEnabled", 1);
+	CvarSet("pathTracerSplit", 0.f);
+	CvarSet("pathTracerSampleLimit", static_cast<int>(samples));
+
+	auto& renderer = Renderer::Get();
+	uint32_t lastSampleCount = 0;
+	uint32_t stalledFrames = 0;
+
+	while (true)
+	{
+		if (HandleMessages())
+		{
+			// Failed to capture.
+			return false;
+		}
+
+		AssetManager::Get().Update();
+		CameraSystem::Update(registry, 0.f);
+
+		// Materials that finish loading restart the path tracer, so don't stop before that.
+		const bool capture = renderer.pathTracer.GetSampleCount() >= samples && renderer.materialFactory->GetPendingCount() == 0;
+		if (capture)
+		{
+			renderer.RequestCapture(output);
+		}
+
+		renderer.Render(registry);
+		renderer.device->AdvanceCPU();
+
+		const auto sampleCount = renderer.pathTracer.GetSampleCount();
+		if (capture)
+		{
+			if (sampleCount < samples)
+			{
+				VGLogError(logCore, "The scene changed while it was captured.");
+				return false;
+			}
+
+			VGLog(logCore, "Path traced {} samples per pixel.", sampleCount);
+			return renderer.CaptureSucceeded();
+		}
+
+		// The count only grows if nothing in the scene changes, and if the shaders compiled. Don't run forever if that's not the case.
+		stalledFrames = sampleCount > lastSampleCount || renderer.materialFactory->GetPendingCount() > 0 ? 0 : stalledFrames + 1;
+		lastSampleCount = sampleCount;
+		if (stalledFrames > 100)
+		{
+			VGLogError(logCore, "Path tracing isn't making any progress, stopped at {} of {} samples.", sampleCount, samples);
+			return false;
+		}
+	}
+}
+
 bool EngineLoop()
 {
 	// Headless mode runs a slightly different loop.
@@ -454,6 +525,12 @@ bool EngineLoop()
 			// Note: skip ControlSystem, this isn't interactive.
 			CameraSystem::Update(registry, fixedDelta);
 			TimeOfDaySystem::Update(registry, fixedDelta);
+
+			// The simulation is now at the same point as it would be for a raster capture.
+			if (frame == captureFrame && GCommandLineOptions.pathTrace)
+			{
+				return CapturePathTraced(output, GCommandLineOptions.samples);
+			}
 
 			// Request at the beginning of rendering.
 			if (frame == captureFrame)

@@ -16,6 +16,7 @@ MaterialFactory::MaterialFactory(RenderDevice* device, size_t maxMaterials)
 	};
 
 	capacity = maxMaterials;
+	flags.resize(maxMaterials, 0);
 	materialBuffer = device->GetResourceManager().Create(desc, VGText("Material table"));
 
 	// Fill the material table with a plain white material that can be used while async loading materials.
@@ -35,8 +36,10 @@ size_t MaterialFactory::Create()
 	return count++;
 }
 
-void MaterialFactory::MarkLoaded()
+void MaterialFactory::MarkLoaded(size_t index, uint32_t materialFlags)
 {
 	VGAssert(pending > 0, "More materials marked as loaded than were created.");
 	--pending;
+	++version;
+	flags[index] = materialFlags;
 }

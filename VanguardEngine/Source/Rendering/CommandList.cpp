@@ -261,6 +261,11 @@ void CommandList::BindPipeline(const RenderPipelineLayout& layout)
 	BindPipelineState(pipeline);
 }
 
+bool CommandList::HasValidPipeline() const
+{
+	return boundPipeline && boundPipeline->Valid();
+}
+
 void CommandList::BindDescriptorAllocator(DescriptorAllocator& allocator, bool visibleHeap)
 {
 	VGScopedCPUStat("Bind Descriptor Allocator");

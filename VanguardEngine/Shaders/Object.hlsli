@@ -14,7 +14,8 @@ struct ObjectData
 	float3 boundingSphereCenter;  // Local space.
 	float boundingSphereRadius;  // World space.
 	uint materialIndex;
-	float3 padding;
+	uint indexOffset;  // First index in the index buffer. Only needed for ray tracing, draws get this from the indirect arguments.
+	float2 padding;
 };
 
 #endif  // __OBJECT_HLSLI__

@@ -51,7 +51,7 @@ void Main(uint3 dispatchId : SV_DispatchThreadID)
 	ray.TMin = 0.f;
 	ray.TMax = 1e9f;  // Matches the infinite far plane.
 
-	RayQuery<RAY_FLAG_CULL_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
+	RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
 	query.TraceRayInline(accelerationStructure, RAY_FLAG_NONE, 0xFF, ray);
 	query.Proceed();
 

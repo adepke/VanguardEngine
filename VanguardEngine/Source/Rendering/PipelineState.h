@@ -33,6 +33,7 @@ struct ComputePipelineStateDescription
 {
 	std::pair<std::filesystem::path, std::string> shader;
 	std::vector<ShaderMacro> macros;
+	bool forceOptimization = false;  // Always optimize. Needed for path tracer.
 };
 
 struct PipelineStateReflection
