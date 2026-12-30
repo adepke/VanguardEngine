@@ -834,10 +834,32 @@ entt::entity EditorUI::CreateEntity(entt::registry& registry)
 	const auto entity = registry.create();
 
 	// Give it a starter transform component, since most entities will want this.
-	// #TODO: set transform to near camera?
-	registry.emplace<TransformComponent>(entity);
+	registry.emplace<TransformComponent>(entity, ComputeSpawnTransform());
 
 	return entity;
+}
+
+TransformComponent EditorUI::ComputeSpawnTransform() const
+{
+	// Spawn 10 meters in front of the current camera.
+	const auto inverseView = XMMatrixInverse(nullptr, globalViewMatrix);
+	const auto cameraPosition = XMVector3TransformCoord(XMVectorZero(), inverseView);
+	const auto cameraForward = XMVector3Normalize(XMVector3TransformNormal(XMVectorSet(0.f, 0.f, -1.f, 0.f), inverseView));
+	const auto spawnPosition = cameraPosition + cameraForward * 10.f;
+
+	TransformComponent transform{};
+	XMStoreFloat3(&transform.translation, spawnPosition);
+
+	return transform;
+}
+
+void EditorUI::BeginEntityRename(const entt::registry& registry, entt::entity entity)
+{
+	const auto* name = registry.try_get<NameComponent>(entity);
+
+	renamingEntity = entity;
+	entityRenameFocus = true;
+	ImStrncpy(entityRenameBuffer, name ? name->name.c_str() : "", std::size(entityRenameBuffer));
 }
 
 void EditorUI::DrawAddComponentModal(entt::registry& registry)
@@ -1938,19 +1960,10 @@ void EditorUI::DrawModelTile(const ModelEntry& model)
 
 entt::entity EditorUI::CreateModelEntity(entt::registry& registry, const std::filesystem::path& modelPath)
 {
-	// Spawn 10 meters in front of the current camera.
-	const auto inverseView = XMMatrixInverse(nullptr, globalViewMatrix);
-	const auto cameraPosition = XMVector3TransformCoord(XMVectorZero(), inverseView);
-	const auto cameraForward = XMVector3Normalize(XMVector3TransformNormal(XMVectorSet(0.f, 0.f, -1.f, 0.f), inverseView));
-	const auto spawnPosition = cameraPosition + cameraForward * 10.f;
-
-	TransformComponent transform{};
-	XMStoreFloat3(&transform.translation, spawnPosition);
-
 	// Create with basic components.
 	const auto entity = registry.create();
 	registry.emplace<NameComponent>(entity, modelPath.stem().string());
-	registry.emplace<TransformComponent>(entity, transform);
+	registry.emplace<TransformComponent>(entity, ComputeSpawnTransform());
 	registry.emplace<AssetComponent>(entity, modelPath);
 	AssetManager::Get().ResolveMesh(registry, entity);
 
@@ -2063,7 +2076,10 @@ void EditorUI::DrawEntityHierarchy(entt::registry& registry)
 		// entities inside registry.each() would invalidate the iteration.
 		entt::entity entityToDuplicate = entt::null;
 		entt::entity entityToDelete = entt::null;
+		entt::entity entityToRename = entt::null;
 		bool createEntity = false;
+		bool submitRename = false;
+		bool cancelRename = !registry.valid(renamingEntity);
 
 		if (ImGui::Begin("Entity Hierarchy", &entityHierarchyOpen))
 		{
@@ -2079,9 +2095,12 @@ void EditorUI::DrawEntityHierarchy(entt::registry& registry)
 				ImGui::EndPopup();
 			}
 
-			registry.view<entt::entity>().each([this, &registry, &selectedEntity, &entityToDuplicate, &entityToDelete](auto entity)
+			registry.view<entt::entity>().each([&](auto entity)
 			{
-				ImGuiTreeNodeFlags nodeFlags = ImGuiTreeNodeFlags_None;
+				const bool renaming = entity == renamingEntity;
+
+				// Only toggle from the arrow, since clicking the label is used for selecting and renaming.
+				ImGuiTreeNodeFlags nodeFlags = ImGuiTreeNodeFlags_OpenOnArrow;
 
 				if (entity == hierarchySelectedEntity)
 					nodeFlags |= ImGuiTreeNodeFlags_Selected;
@@ -2090,9 +2109,36 @@ void EditorUI::DrawEntityHierarchy(entt::registry& registry)
 
 				ImGui::PushID(static_cast<int32_t>(entity));  // Use the entity as the ID.
 
-				if (registry.all_of<NameComponent>(entity))
+				if (renaming)
 				{
-					nodeOpen = ImGui::TreeNodeEx("EntityTreeNode", nodeFlags, registry.get<NameComponent>(entity).name.c_str());
+					const auto& style = ImGui::GetStyle();
+					const auto hint = "Entity_" + std::to_string(entt::to_entity(entity));
+
+					// Line up with the label of a tree node, and match its height so that the other rows don't move.
+					ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetTreeNodeToLabelSpacing() - style.FramePadding.x);
+					ImGui::SetNextItemWidth(-FLT_MIN);
+					ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, { style.FramePadding.x, 0.f });
+
+					const bool requestedFocus = entityRenameFocus;
+					if (entityRenameFocus)
+					{
+						entityRenameFocus = false;
+						ImGui::SetKeyboardFocusHere();
+					}
+
+					submitRename = ImGui::InputTextWithHint("##EntityName", hint.c_str(), entityRenameBuffer, std::size(entityRenameBuffer),
+						ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+
+					// The field becomes active the frame after requesting focus. From then on, losing focus without submitting is a cancel.
+					if (!submitRename && !requestedFocus && !ImGui::IsItemActive())
+						cancelRename = true;
+
+					ImGui::PopStyleVar();
+				}
+
+				else if (registry.all_of<NameComponent>(entity))
+				{
+					nodeOpen = ImGui::TreeNodeEx("EntityTreeNode", nodeFlags, "%s", registry.get<NameComponent>(entity).name.c_str());
 				}
 
 				else
@@ -2109,13 +2155,28 @@ void EditorUI::DrawEntityHierarchy(entt::registry& registry)
 				}
 
 				// Only triggers on left click, not right click.
-				if (ImGui::IsItemClicked())
+				if (!renaming && ImGui::IsItemClicked())
 				{
 					selectedEntity = entity;
+
+					const auto clickCount = ImGui::GetMouseClickedCount(ImGuiMouseButton_Left);
+
+					// Single click shows the property viewer. Avoid taking focus from the hierarchy if it's already visible.
+					if (clickCount == 1)
+					{
+						entityPropertyViewerFocus = !entityPropertyViewerOpen || !entityPropertyViewerVisible;
+						entityPropertyViewerOpen = true;
+					}
+
+					// Double click renames, unless it was on the arrow.
+					else if (clickCount == 2 && !ImGui::IsItemToggledOpen())
+					{
+						entityToRename = entity;
+					}
 				}
 
 				// Right-click context menu for the tree node.
-				if (ImGui::BeginPopupContextItem())
+				if (!renaming && ImGui::BeginPopupContextItem())
 				{
 					selectedEntity = entity;  // Consider this a selection.
 
@@ -2136,19 +2197,29 @@ void EditorUI::DrawEntityHierarchy(entt::registry& registry)
 				}
 
 				ImGui::PopID();
-
-				// Open the property viewer with focus on left click. Test the condition for each tree node.
-				if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ImGui::IsItemHovered(ImGuiHoveredFlags_None))
-				{
-					entityPropertyViewerOpen = true;
-					entityPropertyViewerFocus = true;
-				}
 			});
+		}
+
+		else
+		{
+			// Collapsed or hidden behind another tab, so the text field can't have focus.
+			cancelRename = true;
 		}
 
 		ImGui::End();
 
 		// Apply deferred actions.
+
+		// Finish the active rename before anything below starts a new one.
+		if (submitRename && entityRenameBuffer[0] != '\0')
+		{
+			registry.emplace_or_replace<NameComponent>(renamingEntity, std::string{ entityRenameBuffer });
+		}
+
+		if (submitRename || cancelRename)
+		{
+			renamingEntity = entt::null;
+		}
 
 		// Check if it's valid first, otherwise deselecting will remove the property viewer.
 		if (registry.valid(selectedEntity))
@@ -2160,6 +2231,7 @@ void EditorUI::DrawEntityHierarchy(entt::registry& registry)
 		{
 			hierarchySelectedEntity = CreateEntity(registry);
 			scrollToSelectedEntity = true;
+			entityToRename = hierarchySelectedEntity;
 		}
 
 		if (registry.valid(entityToDuplicate))
@@ -2176,6 +2248,16 @@ void EditorUI::DrawEntityHierarchy(entt::registry& registry)
 			if (hierarchySelectedEntity == entityToDelete)
 				hierarchySelectedEntity = entt::null;
 		}
+
+		if (registry.valid(entityToRename))
+		{
+			BeginEntityRename(registry, entityToRename);
+		}
+	}
+
+	else
+	{
+		renamingEntity = entt::null;
 	}
 }
 
@@ -2186,10 +2268,12 @@ void EditorUI::DrawEntityPropertyViewer(entt::registry& registry)
 		if (entityPropertyViewerFocus)
 		{
 			entityPropertyViewerFocus = false;
+			ImGui::SetNextWindowCollapsed(false);
 			ImGui::SetNextWindowFocus();
 		}
 
-		if (ImGui::Begin("Property Viewer", &entityPropertyViewerOpen))
+		entityPropertyViewerVisible = ImGui::Begin("Property Viewer", &entityPropertyViewerOpen);
+		if (entityPropertyViewerVisible)
 		{
 			if (registry.valid(hierarchySelectedEntity))
 			{

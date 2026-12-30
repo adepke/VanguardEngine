@@ -31,6 +31,7 @@ class Bloom;
 class ClusteredLightCulling;
 class PathTracer;
 class CommandList;
+struct TransformComponent;
 
 class EditorUI
 {
@@ -60,6 +61,7 @@ private:
 
 	// Focus states.
 	bool entityPropertyViewerFocus = false;
+	bool entityPropertyViewerVisible = false;  // False if hidden behind another tab or collapsed. Only relevant while the window is open.
 	bool consoleClosedThisFrame = false;  // If the console was just closed.
 	bool consoleInputFocus = false;
 
@@ -134,6 +136,11 @@ private:
 	float modelTileSize = 64.f;
 	float modelTilePadding = 8.f;
 
+	// Inline entity rename state, used by the hierarchy.
+	entt::entity renamingEntity = entt::null;
+	bool entityRenameFocus = false;  // Focus the text field on next draw.
+	char entityRenameBuffer[256] = { 0 };
+
 	// Add component window state.
 	bool openAddComponentModal = false;
 	entt::any newComponentStorage;
@@ -173,6 +180,8 @@ private:
 
 	entt::entity DuplicateEntity(entt::registry& registry, entt::entity source);
 	entt::entity CreateEntity(entt::registry& registry);
+	TransformComponent ComputeSpawnTransform() const;
+	void BeginEntityRename(const entt::registry& registry, entt::entity entity);
 	void DrawAddComponentModal(entt::registry& registry);
 
 public:
