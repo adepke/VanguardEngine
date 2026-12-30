@@ -129,6 +129,7 @@ float3 SamplePointLights(AtmosphereData atmosphere, ShadingPoint shading, inout 
 	float3 picked = 0.f;  // Without shadows.
 	float pickedLuminance = 0.f;
 	float3 pickedPosition = 0.f;
+	float pickedSourceRadius = 0.f;
 
 	for (uint i = 0; i < candidates; ++i)
 	{
@@ -155,6 +156,7 @@ float3 SamplePointLights(AtmosphereData atmosphere, ShadingPoint shading, inout 
 			picked = contribution;
 			pickedLuminance = luminance;
 			pickedPosition = light.position;
+			pickedSourceRadius = light.sourceRadius;
 		}
 	}
 
@@ -165,11 +167,13 @@ float3 SamplePointLights(AtmosphereData atmosphere, ShadingPoint shading, inout 
 	const float3 offset = pickedPosition - origin;
 	const float distance = length(offset);
 	const float3 direction = offset / distance;
-	if (!TraceShadow(origin, direction, distance))
+	// Only shortens the shadow ray. The light is still a point, so no other sampling could find it and this doesn't need MIS.
+	const float visibleDistance = max(distance - pickedSourceRadius, 0.f);
+	if (!TraceShadow(origin, direction, visibleDistance))
 		return 0.f;
 
 	// Ignores the planet, since lights reach nowhere near far enough for its curvature to matter.
-	const VolumeRay ray = CreateVolumeRay(atmosphere, origin, direction, distance * 0.001f);
+	const VolumeRay ray = CreateVolumeRay(atmosphere, origin, direction, visibleDistance * 0.001f);
 	return picked * GetVolumeTransmittance(atmosphere, ray, ray.end, usesExactPhase, sampler).wide * totalWeight / pickedLuminance;
 }
 

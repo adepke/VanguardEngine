@@ -679,11 +679,12 @@ float3 SampleVolumePointLights(AtmosphereData atmosphere, VolumeRay ray, bool ex
 
 	const float lightDistance = sqrt(squaredDistance);
 	const float3 lightDirection = offset / lightDistance;
-	if (!TraceShadow(position, lightDirection, lightDistance))
+	const float visibleDistance = max(lightDistance - light.sourceRadius, 0.f);
+	if (!TraceShadow(position, lightDirection, visibleDistance))
 		return 0.f;
 
 	// Ignores the planet, the same as for surfaces.
-	const VolumeRay lightRay = CreateVolumeRay(atmosphere, position, lightDirection, lightDistance * 0.001f);
+	const VolumeRay lightRay = CreateVolumeRay(atmosphere, position, lightDirection, visibleDistance * 0.001f);
 	const VolumeLight transmittance = GetVolumeTransmittance(atmosphere, ray, distance, exactPhase, sampler);
 	const VolumeLight lightTransmittance = GetVolumeTransmittance(atmosphere, lightRay, lightRay.end, exactPhase, sampler);
 	const VolumeLight phase = EvaluateVolumePhase(media, dot(ray.direction, lightDirection));

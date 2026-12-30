@@ -428,8 +428,6 @@ void Atmosphere::Render(RenderGraph& graph, AtmosphereResources atmosphereResour
 			composeLayout.Macro({ "CLOUDS_DEBUG_SHADOW" });
 		if (mediaVolume)
 			composeLayout.Macro({ "MEDIA" });
-		if (mediaVolume && *CvarGet("mediaReference", int) > 0)
-			composeLayout.Macro({ "MEDIA_REFERENCE" });
 		if (mediaShadows)
 			composeLayout.Macro({ "MEDIA_SUN_SHADOWS" });
 

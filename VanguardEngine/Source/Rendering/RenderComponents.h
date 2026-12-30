@@ -80,13 +80,13 @@ enum class LightType
 
 struct LightComponent
 {
-	// Scenes from before intensity was added don't have it, so fall back to the default.
-	NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(LightComponent, type, color, intensity);
+	NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(LightComponent, type, color, intensity, sourceRadius);
 
 	LightType type = LightType::Point;
 	XMFLOAT3 color = { 1.f, 1.f, 1.f };
 	// Point lights only.
 	float intensity = 100.f;  // Irradiance at a distance of 1 meter, falls off with the squared distance.
+	float sourceRadius = 0.f;
 
 	// Distance where the irradiance of a point light falls to the cutoff, in meters. The light fades out completely there.
 	float ComputeRadius(float cutoff) const

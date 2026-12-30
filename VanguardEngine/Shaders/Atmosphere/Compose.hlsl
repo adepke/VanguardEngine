@@ -289,13 +289,8 @@ void Main(uint3 dispatchId : SV_DispatchThreadID)
 #ifdef MEDIA
 	// Media is in front of everything else. The planet isn't in the depth buffer.
 	const float mediaDistance = hitSurface ? geometryDepth : (hitPlanet ? planetIntersect.x * 1000.f : mediaRange);
-#ifdef MEDIA_REFERENCE
-	Texture2D<float4> mediaReference = ResourceDescriptorHeap[bindData.mediaVolume];
-	const float4 media = mediaReference[dispatchId.xy];
-#else
 	Texture3D<float4> mediaVolume = ResourceDescriptorHeap[bindData.mediaVolume];
 	const float4 media = SampleMediaVolume(mediaVolume, uv, mediaDistance);
-#endif
 	finalColor = media.xyz + media.w * finalColor;
 #endif
 	

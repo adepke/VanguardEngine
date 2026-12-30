@@ -111,7 +111,6 @@ private:
 	RenderPipelineLayout localVisibilityLayout;
 	RenderPipelineLayout lightingLayout;
 	RenderPipelineLayout integrationLayout;
-	RenderPipelineLayout referenceLayout;
 
 	XMFLOAT3 cameraPosition = { 0.f, 0.f, 0.f };
 
@@ -140,7 +139,4 @@ public:
 
 	// Returns the light and transmittance between the camera and each slice, see MediaVolume.hlsli.
 	RenderResource Render(RenderGraph& graph, const MediaResources& media, const MediaLightingInputs& inputs);
-
-	// Returns the light and transmittance for every pixel, from a very slow ray march. Only for checking the quality of everything else.
-	RenderResource RenderReference(RenderGraph& graph, const MediaResources& media, const MediaLightingInputs& inputs);
 };

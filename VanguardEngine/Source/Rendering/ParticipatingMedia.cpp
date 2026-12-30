@@ -83,7 +83,6 @@ void ParticipatingMedia::Initialize(RenderDevice* inDevice)
 	CvarCreate("mediaShadowsEnabled", "Participating media casts shadows from the sun. 0=off, 1=on", 1);
 	CvarCreate("mediaLocalShadowsEnabled", "Participating media casts shadows from point lights, and geometry casts them onto media. 0=off, 1=on", 1);
 	CvarCreate("mediaHistoryWeight", "Fraction of the geometry shadows on participating media to keep from the last frame. At 0 the shadows are blocky, but don't lag behind", 0.875f);
-	CvarCreate("mediaReference", "Renders participating media with a very slow ray march for every pixel, for comparisons. 0=off, 1=on", 0);
 	CvarCreate("mediaDebugMotion", "Moves all participating media back and forth once per second, by this many meters", 0.f);
 
 	noiseLayout = RenderPipelineLayout{}
@@ -103,9 +102,6 @@ void ParticipatingMedia::Initialize(RenderDevice* inDevice)
 
 	integrationLayout = RenderPipelineLayout{}
 		.ComputeShader({ "Volumetrics/MediaVolume", "IntegrationMain" });
-
-	referenceLayout = RenderPipelineLayout{}
-		.ComputeShader({ "Volumetrics/MediaReference", "Main" });
 
 	noise = device->GetResourceManager().Create(TextureDescription{
 		.bindFlags = BindFlag::ShaderResource | BindFlag::UnorderedAccess,
@@ -586,73 +582,4 @@ RenderResource ParticipatingMedia::Render(RenderGraph& graph, const MediaResourc
 	});
 
 	return integratedTag;
-}
-
-RenderResource ParticipatingMedia::RenderReference(RenderGraph& graph, const MediaResources& media, const MediaLightingInputs& inputs)
-{
-	auto& pass = graph.AddPass("Media Reference Pass", ExecutionQueue::Compute);
-	const auto outputTag = pass.Create(TransientTextureDescription{
-		.format = DXGI_FORMAT_R16G16B16A16_FLOAT
-	}, VGText("Media reference"));
-	pass.Write(outputTag, TextureView{}.UAV("", 0));
-	pass.Read(media.volumeBuffer, ResourceBind::SRV);
-	pass.Read(media.noise, ResourceBind::SRV);
-	pass.Read(inputs.cameraBuffer, ResourceBind::SRV);
-	pass.Read(inputs.depthStencil, ResourceBind::SRV);
-	pass.Read(inputs.lightBuffer, ResourceBind::SRV);
-	pass.Read(inputs.atmosphereIrradiance, ResourceBind::SRV);
-	if (inputs.cloudShadows)
-	{
-		pass.Read(inputs.cloudShadows->shadowMap, ResourceBind::SRV);
-		pass.Read(inputs.cloudShadows->cascadeBuffer, ResourceBind::SRV);
-	}
-	if (inputs.accelerationStructure)
-		pass.Read(*inputs.accelerationStructure, ResourceBind::AS);
-	pass.Bind([=, this](CommandList& list, RenderPassResources& resources)
-	{
-		struct
-		{
-			XMFLOAT3 sunDirection;
-			uint32_t volumeCount;
-			XMFLOAT3 sunColor;
-			float globalWeatherCoverage;
-			uint32_t cameraBuffer;
-			uint32_t cameraIndex;
-			uint32_t volumeBuffer;
-			uint32_t noiseTexture;
-			uint32_t atmosphereIrradianceBuffer;
-			uint32_t cloudShadowMap;
-			uint32_t cloudShadowCascadeBuffer;
-			uint32_t accelerationStructure;
-			uint32_t geometryDepthTexture;
-			uint32_t lightBuffer;
-			uint32_t sunShadows;
-			uint32_t localShadows;
-			uint32_t outputTexture;
-		} bindData;
-
-		bindData.sunDirection = inputs.sunDirection;
-		bindData.volumeCount = media.volumeCount;
-		bindData.sunColor = inputs.sunColor;
-		bindData.globalWeatherCoverage = inputs.globalWeatherCoverage;
-		bindData.cameraBuffer = resources.Get(inputs.cameraBuffer);
-		bindData.cameraIndex = 0;  // #TODO: Support multiple cameras.
-		bindData.volumeBuffer = resources.Get(media.volumeBuffer);
-		bindData.noiseTexture = resources.Get(media.noise);
-		bindData.atmosphereIrradianceBuffer = resources.Get(inputs.atmosphereIrradiance);
-		bindData.cloudShadowMap = inputs.cloudShadows ? resources.Get(inputs.cloudShadows->shadowMap) : 0;
-		bindData.cloudShadowCascadeBuffer = inputs.cloudShadows ? resources.Get(inputs.cloudShadows->cascadeBuffer) : 0;
-		bindData.accelerationStructure = inputs.accelerationStructure ? resources.Get(*inputs.accelerationStructure) : 0;
-		bindData.geometryDepthTexture = resources.Get(inputs.depthStencil);
-		bindData.lightBuffer = resources.Get(inputs.lightBuffer);
-		bindData.sunShadows = media.shadows ? 1 : 0;
-		bindData.localShadows = *CvarGet("mediaLocalShadowsEnabled", int) > 0 ? 1 : 0;
-		bindData.outputTexture = resources.Get(outputTag);
-
-		list.BindPipeline(referenceLayout);
-		list.BindConstants("bindData", bindData);
-		list.Dispatch((device->renderWidth + 7) / 8, (device->renderHeight + 7) / 8, 1);
-	});
-
-	return outputTag;
 }

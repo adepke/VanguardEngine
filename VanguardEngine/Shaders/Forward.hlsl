@@ -84,20 +84,29 @@ struct LocalLight
 	uint index;
 };
 
-// Returns whether geometry doesn't block a point light. The normal is from the geometry, without normal mapping.
-bool TraceLocalLight(float3 lightPosition, float3 surfacePosition, float3 geometricNormal, float viewDistance)
+// Returns whether geometry doesn't block a point light. The geometric normal is interpolated without normal mapping, the face normal
+// is from the triangle and doesn't have to be normalized.
+bool TraceLocalLight(Light light, float3 surfacePosition, float3 geometricNormal, float3 faceNormal, float viewDistance)
 {
 	// Backfacing surfaces shadow themselves, don't waste a ray. Small triangles have a lot of helper lanes, which aren't visible.
-	if (IsHelperLane() || dot(lightPosition - surfacePosition, geometricNormal) <= 0.f)
+	if (IsHelperLane() || dot(light.position - surfacePosition, geometricNormal) <= 0.f)
 		return false;
 
 	// Avoids self intersection. The position is interpolated instead of reconstructed from depth, so it needs less of an offset than the sun.
 	const float3 origin = surfacePosition + geometricNormal * max(0.005f, 0.0005f * viewDistance);
-	const float3 offset = lightPosition - origin;
+	const float3 offset = light.position - origin;
 	const float distance = length(offset);
+	const float3 direction = offset / max(distance, 1e-4f);
+	const float visibleDistance = max(distance - light.sourceRadius, 0.f);
+
+	// The light is behind this triangle, but the ray ends in front of it. Without this, light leaks to the outside of smooth objects
+	// around the light. Everywhere else the ray decides, since using the face normal would make the triangles visible.
+	const float3 rayEnd = origin + direction * visibleDistance;
+	if (light.sourceRadius > 0.f && dot(light.position - surfacePosition, faceNormal) <= 0.f && dot(rayEnd - surfacePosition, faceNormal) > 0.f)
+		return false;
 
 	RaytracingAccelerationStructure accelerationStructure = ResourceDescriptorHeap[bindData.accelerationStructure];
-	return TraceVisibility(accelerationStructure, origin, offset / max(distance, 1e-4f), 0.f, distance);
+	return TraceVisibility(accelerationStructure, origin, direction, 0.f, visibleDistance);
 }
 
 [RootSignature(RS)]
@@ -219,6 +228,8 @@ float4 PSMain(PixelIn input, bool frontFace : SV_IsFrontFace) : SV_Target
 	// Sort the N strongest lights for this pixel, so we can cast shadows from them. A cluster could contain
 	// up to 256 lights so we can't just trace them all.
 	const float3 geometricNormal = normalize(frontFace ? input.normal : -input.normal);
+	float3 faceNormal = cross(ddx(input.position), ddy(input.position));
+	faceNormal = dot(faceNormal, viewDirection) < 0.f ? -faceNormal : faceNormal;
 	const float viewDistance = length(camera.position.xyz - input.position);
 	LocalLight strongestLights[MAX_LOCAL_SHADOW_LIGHTS];  // Sorted, strongest first.
 	[unroll]
@@ -284,7 +295,7 @@ float4 PSMain(PixelIn input, bool frontFace : SV_IsFrontFace) : SV_Target
 		{
 			StructuredBuffer<MediaVolume> mediaVolumes = ResourceDescriptorHeap[bindData.mediaVolumeBuffer];
 			Texture3D<float> mediaNoiseTexture = ResourceDescriptorHeap[bindData.mediaNoiseTexture];
-			light.color *= GetMediaTransmittance(mediaVolumes, mediaNoiseTexture, light.mediaMask, input.position, light.position, camera.position.xyz);
+			light.color *= GetMediaTransmittance(mediaVolumes, mediaNoiseTexture, light, input.position, camera.position.xyz);
 		}
 #endif
 
@@ -350,7 +361,7 @@ float4 PSMain(PixelIn input, bool frontFace : SV_IsFrontFace) : SV_Target
 		}
 
 		tracedLuminance += localLight.luminance;
-		if (TraceLocalLight(lights[localLight.index].position, input.position, geometricNormal, viewDistance))
+		if (TraceLocalLight(lights[localLight.index], input.position, geometricNormal, faceNormal, viewDistance))
 		{
 			visibleLuminance += localLight.luminance;
 			output.rgb += localLight.color;

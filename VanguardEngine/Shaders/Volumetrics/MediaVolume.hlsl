@@ -273,7 +273,7 @@ float3 ComputeUnblockedLight(Camera camera, Light light, float3 position, float 
 	{
 		StructuredBuffer<MediaVolume> volumes = ResourceDescriptorHeap[bindData.volumeBuffer];
 		Texture3D<float> noiseTexture = ResourceDescriptorHeap[bindData.noiseTexture];
-		color *= GetMediaTransmittance(volumes, noiseTexture, light.mediaMask, position, light.position, camera.position.xyz);
+		color *= GetMediaTransmittance(volumes, noiseTexture, light, position, camera.position.xyz);
 	}
 
 	return color;
@@ -348,7 +348,7 @@ void LocalVisibilityMain(uint3 dispatchId : SV_DispatchThreadID, uint3 groupId :
 
 			total += color;
 			changed = changed || light.changed != 0;
-			if (TraceVisibility(accelerationStructure, position, (light.position - position) / max(lightDistance, 1e-4f), 0.f, lightDistance))
+			if (TraceVisibility(accelerationStructure, position, (light.position - position) / max(lightDistance, 1e-4f), 0.f, max(lightDistance - light.sourceRadius, 0.f)))
 				visible += color;
 		}
 
@@ -532,7 +532,7 @@ float3 ComputePointLights(Camera camera, float2 uv, Froxel froxel, MediaSample m
 		const float phase = HenyeyGreensteinPhase(dot(froxel.direction, lightOffset / max(lightDistance, 1e-4f)), media.anisotropy);
 		float transmittance = 1.f;
 		if (bindData.localShadows != 0)
-			transmittance = GetMediaTransmittance(volumes, noiseTexture, light.mediaMask, position, light.position, camera.position.xyz);
+			transmittance = GetMediaTransmittance(volumes, noiseTexture, light, position, camera.position.xyz);
 
 		output += light.color * (window * attenuation * phase * transmittance);
 	}

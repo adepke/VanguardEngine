@@ -23,9 +23,9 @@
 struct PathTracerLight
 {
 	XMFLOAT3 position;
-	float padding0 = 0.f;
+	float sourceRadius = 0.f;
 	XMFLOAT3 irradiance;
-	float padding1 = 0.f;
+	float padding = 0.f;
 };
 
 template <typename T>
@@ -172,6 +172,7 @@ RenderResource PathTracer::Render(RenderGraph& graph, const entt::registry& regi
 			{
 				lights.emplace_back(PathTracerLight{
 					.position = transform.translation,
+					.sourceRadius = light.sourceRadius,
 					.irradiance = { light.color.x * light.intensity, light.color.y * light.intensity, light.color.z * light.intensity }
 				});
 			}

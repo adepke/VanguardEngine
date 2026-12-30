@@ -55,7 +55,8 @@ struct Light
 	float radius;
 	XMUINT4 mediaMask;
 	uint32_t changed;
-	XMFLOAT3 padding;
+	float sourceRadius;
+	XMFLOAT2 padding;
 };
 
 static const uint32_t vertexChannelPosition = 0;

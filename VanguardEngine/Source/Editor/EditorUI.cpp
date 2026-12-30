@@ -1138,6 +1138,10 @@ void EditorUI::DrawSelectionGizmo(entt::registry& registry)
 	{
 		// Render without depth so the range is always visible.
 		Draw::Sphere(transform.translation, light->ComputeRadius(*CvarGet("lightCutoff", float)), { 1.f, 1.f, 1.f, 1.f }, false);
+		if (light->sourceRadius > 0.f)
+		{
+			Draw::Sphere(transform.translation, light->sourceRadius, { 1.f, 1.f, 0.f, 1.f }, false);
+		}
 	}
 
 	// Behind-camera early-out. ImGuizmo has its own check, but it doesn't work with reverse Z.

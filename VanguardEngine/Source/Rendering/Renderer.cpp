@@ -311,7 +311,8 @@ BufferHandle Renderer::CreateLightBuffer(const entt::registry& registry)
 			.color = { light.color.x * intensity, light.color.y * intensity, light.color.z * intensity },
 			.luminance = 1.f,  // #TEMP
 			.direction = ComputeLightDirection(transform),
-			.radius = light.ComputeRadius(lightCutoff)
+			.radius = light.ComputeRadius(lightCutoff),
+			.sourceRadius = light.sourceRadius
 		};
 
 		if (light.type == LightType::Point)
@@ -320,7 +321,7 @@ BufferHandle Renderer::CreateLightBuffer(const entt::registry& registry)
 
 			const auto getState = [](const Light& light)
 			{
-				return std::array{ light.position.x, light.position.y, light.position.z, light.color.x, light.color.y, light.color.z, light.radius };
+				return std::array{ light.position.x, light.position.y, light.position.z, light.color.x, light.color.y, light.color.z, light.radius, light.sourceRadius };
 			};
 
 			// New lights count as changed as well.
@@ -693,9 +694,7 @@ void Renderer::Render(entt::registry& registry)
 		if (hasSun)
 			participatingMedia.RenderSunShadows(graph, *mediaResources, mediaInputs.sunDirection);
 
-		mediaVolumeTag = *CvarGet("mediaReference", int) > 0
-			? participatingMedia.RenderReference(graph, *mediaResources, mediaInputs)
-			: participatingMedia.Render(graph, *mediaResources, mediaInputs);
+		mediaVolumeTag = participatingMedia.Render(graph, *mediaResources, mediaInputs);
 	}
 
 	// Point light shadows are traced directly in the forward pass. They're hard, so there's nothing to denoise.

@@ -4,6 +4,7 @@
 #define __MEDIA_HLSLI__
 
 #include "RootSignature.hlsli"
+#include "Light.hlsli"
 #include "Volumetrics/ShadowCascades.hlsli"
 
 // Local participating media, such as fog and smoke. Each volume is an oriented box filled with media.
@@ -127,19 +128,17 @@ bool NextMediaVolume(inout uint4 mask, out uint index)
 	return false;
 }
 
-// Returns the transmittance through all of the media in the mask, between a position and a point light.
-float GetMediaTransmittance(StructuredBuffer<MediaVolume> volumes, Texture3D<float> noiseTexture, uint4 mask, float3 position, float3 lightPosition, float3 cameraPosition)
+// Returns the transmittance through all of the media between a position and the source radius of a point light.
+float GetMediaTransmittance(StructuredBuffer<MediaVolume> volumes, Texture3D<float> noiseTexture, Light light, float3 position, float3 cameraPosition)
 {
-#ifdef MEDIA_REFERENCE
-	static const uint noiseSampleCount = 64;
-#else
 	static const uint noiseSampleCount = 4;
-#endif
 
-	const float lightDistance = length(lightPosition - position);
-	const float3 direction = (lightPosition - position) / max(lightDistance, 1e-4f);
+	const float centerDistance = length(light.position - position);
+	const float3 direction = (light.position - position) / max(centerDistance, 1e-4f);
+	const float lightDistance = max(centerDistance - light.sourceRadius, 0.f);
 
 	float opticalDepth = 0.f;
+	uint4 mask = light.mediaMask;
 	uint index;
 	while (NextMediaVolume(mask, index))
 	{

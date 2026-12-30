@@ -25,7 +25,8 @@ struct Light
 	// Boundary
 	uint4 mediaMask;  // Participating media that can be between a point light and what it lights. One bit per volume.
 	uint changed;  // Whether a point light moved or changed its brightness since the last frame.
-	float3 padding;
+	float sourceRadius;  // How large the point light source is. Does not create soft shadows.
+	float2 padding;
 };
 
 // Fades to 0 at the radius of the light, needed for clustered light culling. This barely affects anything closer to the light.

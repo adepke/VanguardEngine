@@ -11,11 +11,11 @@
 struct PathTracerLight
 {
 	float3 position;  // World space for point lights, or the direction towards directional lights.
-	float padding0;
+	float sourceRadius;  // See light.hlsli. In meters.
 	// Point lights: irradiance at a distance of 1 meter. They don't have a range limit, unlike in raster.
 	// Directional lights: irradiance outside of the atmosphere. They're disks with the size of the sun.
 	float3 irradiance;
-	float padding1;
+	float padding;
 };
 
 PathTracerLight LoadPointLight(uint index)

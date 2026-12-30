@@ -111,6 +111,8 @@ bool ComponentProperties::RenderLightComponent(LightComponent& component, entt::
 	if (component.type == LightType::Point)
 	{
 		changed |= ImGui::DragFloat("Intensity", &component.intensity, 1.f, 0.f, 1000000.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		changed |= ImGui::DragFloat("Source radius", &component.sourceRadius, 0.005f, 0.f, 1000.f, "%.3f m", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::SetItemTooltip("Not for soft shadows, this just clips shadows, effectively making the point light larger.");
 		ImGui::LabelText("Range", "%.2f m", component.ComputeRadius(*CvarGet("lightCutoff", float)));
 	}
 
