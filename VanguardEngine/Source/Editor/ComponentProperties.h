@@ -26,4 +26,5 @@ namespace ComponentProperties
 	bool RenderTimeOfDayComponent(TimeOfDayComponent& component, entt::registry& registry, entt::entity entity);
 	bool RenderWeatherComponent(WeatherComponent& component, entt::registry& registry, entt::entity entity);
 	bool RenderParticipatingMediaComponent(ParticipatingMediaComponent& component, entt::registry& registry, entt::entity entity);
+	bool RenderSparseVolumeComponent(SparseVolumeComponent& component, entt::registry& registry, entt::entity entity);
 }

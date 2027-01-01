@@ -295,14 +295,12 @@ void ResourceManager::Initialize(RenderDevice* inDevice, size_t bufferedFrames)
 	frameTextures.resize(frameCount);
 	frameDescriptors.resize(frameCount);
 
-	constexpr auto uploadResourceSize = 1024 * 1024 * 512;
-
 	for (uint32_t i = 0; i < frameCount; ++i)
 	{
 		D3D12_RESOURCE_DESC resourceDesc{};
 		resourceDesc.Alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
 		resourceDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-		resourceDesc.Width = uploadResourceSize;
+		resourceDesc.Width = uploadCapacity;
 		resourceDesc.Height = 1;
 		resourceDesc.DepthOrArraySize = 1;
 		resourceDesc.Format = DXGI_FORMAT_UNKNOWN;

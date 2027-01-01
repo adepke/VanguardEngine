@@ -61,6 +61,9 @@ private:
 	void ReportTextureFree(const TextureHandle handle);
 
 public:
+	// Size of the upload arena in bytes. A single texture write can't be larger than this.
+	static constexpr size_t uploadCapacity = 1024 * 1024 * 512;
+
 	ResourceManager() = default;
 	ResourceManager(const ResourceManager&) = delete;
 	ResourceManager(ResourceManager&&) noexcept = delete;

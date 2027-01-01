@@ -111,7 +111,7 @@ void SetupDefaultScene()
 		registry.emplace<NameComponent>(entity, "Helmet");
 		registry.emplace<TransformComponent>(entity, transform);
 		registry.emplace<AssetComponent>(entity, path);
-		AssetManager::Get().ResolveMesh(registry, entity);
+		AssetManager::Get().ResolveAsset(registry, entity);
 
 		return entity;
 	};
@@ -123,7 +123,7 @@ void SetupDefaultScene()
 		registry.emplace<NameComponent>(entity, "Sponza");
 		registry.emplace<TransformComponent>(entity, transform);
 		registry.emplace<AssetComponent>(entity, path);
-		AssetManager::Get().ResolveMesh(registry, entity);
+		AssetManager::Get().ResolveAsset(registry, entity);
 
 		return entity;
 	};
@@ -135,7 +135,7 @@ void SetupDefaultScene()
 		registry.emplace<NameComponent>(entity, "Bistro");
 		registry.emplace<TransformComponent>(entity, transform);
 		registry.emplace<AssetComponent>(entity, path);
-		AssetManager::Get().ResolveMesh(registry, entity);
+		AssetManager::Get().ResolveAsset(registry, entity);
 
 		return entity;
 	};
@@ -152,7 +152,7 @@ void SetupDefaultScene()
 		registry.emplace<NameComponent>(entity, "Terrain");
 		registry.emplace<TransformComponent>(entity, transform);
 		registry.emplace<AssetComponent>(entity, path);
-		AssetManager::Get().ResolveMesh(registry, entity);
+		AssetManager::Get().ResolveAsset(registry, entity);
 
 		return entity;
 	};
@@ -166,7 +166,7 @@ void SetupDefaultScene()
 		registry.emplace<NameComponent>(entity, "San Miguel");
 		registry.emplace<TransformComponent>(entity, transform);
 		registry.emplace<AssetComponent>(entity, path);
-		AssetManager::Get().ResolveMesh(registry, entity);
+		AssetManager::Get().ResolveAsset(registry, entity);
 
 		return entity;
 	};
@@ -180,7 +180,7 @@ void SetupDefaultScene()
 		registry.emplace<NameComponent>(entity, "Sphere");
 		registry.emplace<TransformComponent>(entity, transform);
 		registry.emplace<AssetComponent>(entity, path);
-		AssetManager::Get().ResolveMesh(registry, entity);
+		AssetManager::Get().ResolveAsset(registry, entity);
 
 		return entity;
 	};
@@ -258,7 +258,7 @@ void SetupDefaultScene()
 				const auto entity = registry.create();
 				registry.emplace<TransformComponent>(entity, transform);
 				registry.emplace<AssetComponent>(entity, helmetPath);
-				AssetManager::Get().ResolveMesh(registry, entity);
+				AssetManager::Get().ResolveAsset(registry, entity);
 			}
 		}
 	}
@@ -460,7 +460,7 @@ bool CapturePathTraced(const std::filesystem::path& output, uint32_t samples)
 			return false;
 		}
 
-		AssetManager::Get().Update();
+		AssetManager::Get().Update(registry);
 		CameraSystem::Update(registry, 0.f);
 
 		// Materials that finish loading restart the path tracer, so don't stop before that.
@@ -520,7 +520,7 @@ bool EngineLoop()
 
 			// #TODO: Core systems needs to be refactored out, this is the same in headless and interactive.
 
-			AssetManager::Get().Update();
+			AssetManager::Get().Update(registry);
 
 			// Note: skip ControlSystem, this isn't interactive.
 			CameraSystem::Update(registry, fixedDelta);
@@ -564,7 +564,7 @@ bool EngineLoop()
 			break;
 		}
 
-		AssetManager::Get().Update();
+		AssetManager::Get().Update(registry);
 
 		ControlSystem::Update(registry);
 		CameraSystem::Update(registry, lastDeltaTime);

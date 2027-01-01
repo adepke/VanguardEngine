@@ -163,6 +163,23 @@ void ParticipatingMedia::Update(const entt::registry& registry)
 			return;
 		}
 
+		// The density comes from a texture if there's a volume, which is relative to its highest density.
+		float density = 1.f;
+		XMFLOAT3 voxelsPerMeter = { 0.f, 0.f, 0.f };
+		uint32_t densityTexture = 0;
+		if (const auto* component = registry.try_get<const SparseVolumeComponent>(entity))
+		{
+			if (!component->volume)
+			{
+				return;
+			}
+
+			const auto& sparse = *component->volume;
+			density = sparse.highestDensity;
+			voxelsPerMeter = { sparse.size.x / size.x, sparse.size.y / size.y, sparse.size.z / size.z };
+			densityTexture = device->GetResourceManager().Get(sparse.density).SRV->bindlessIndex;
+		}
+
 		TransformComponent unscaled = transform;
 		unscaled.scale = { 1.f, 1.f, 1.f };
 		XMFLOAT4X4 matrix;
@@ -178,7 +195,7 @@ void ParticipatingMedia::Update(const entt::registry& registry)
 
 		const MediaVolume volume{
 			.center = { transform.translation.x + debugMotion, transform.translation.y, transform.translation.z },
-			.extinction = std::max(media.extinction, 0.f),
+			.extinction = std::max(media.extinction, 0.f) * density,
 			.axisX = { matrix._11, matrix._12, matrix._13 },
 			.anisotropy = std::clamp(media.anisotropy, -0.9f, 0.9f),
 			.axisY = { matrix._21, matrix._22, matrix._23 },
@@ -186,12 +203,17 @@ void ParticipatingMedia::Update(const entt::registry& registry)
 			.axisZ = { matrix._31, matrix._32, matrix._33 },
 			.noiseScale = noiseScale,
 			.halfSize = { size.x * 0.5f, size.y * 0.5f, size.z * 0.5f },
-			.scattering = media.scattering,
-			.emissive = media.emissive,
-			.noiseOffset = { getNoiseOffset(media.noiseVelocity.x), getNoiseOffset(media.noiseVelocity.y), getNoiseOffset(media.noiseVelocity.z) }
+			.scattering = { media.scattering.x * density, media.scattering.y * density, media.scattering.z * density },
+			.emissive = { media.emissive.x * density, media.emissive.y * density, media.emissive.z * density },
+			.noiseOffset = { getNoiseOffset(media.noiseVelocity.x), getNoiseOffset(media.noiseVelocity.y), getNoiseOffset(media.noiseVelocity.z) },
+			.voxelsPerMeter = voxelsPerMeter,
+			.densityTexture = densityTexture
 		};
 
-		allVolumes.emplace_back(volume);
+		if (densityTexture == 0)
+		{
+			allVolumes.emplace_back(volume);
+		}
 
 		const float distance = GetDistanceToVolume(volume, cameraPosition);
 		if (distance < mediaRange)
@@ -242,7 +264,7 @@ float ParticipatingMedia::GetFroxelSize(float fieldOfView)
 
 std::optional<RenderResource> ParticipatingMedia::ImportNoise(RenderGraph& graph)
 {
-	if (allVolumes.empty())
+	if (allVolumes.empty() && volumes.empty())
 	{
 		return std::nullopt;
 	}

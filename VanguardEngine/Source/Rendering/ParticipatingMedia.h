@@ -38,6 +38,8 @@ struct MediaVolume
 	float padding2;
 	XMFLOAT3 noiseOffset;  // In repetitions.
 	float padding3;
+	XMFLOAT3 voxelsPerMeter;  // Along the axes of the box.
+	uint32_t densityTexture;  // 0 if the density is uniform.
 };
 
 // Shadows from the sun, cast by media. See Media.hlsli.
@@ -83,7 +85,7 @@ private:
 	RenderDevice* device = nullptr;
 
 	std::vector<MediaVolume> volumes;  // For the current frame, closest first.
-	std::vector<MediaVolume> allVolumes;  // Including those that are out of range.
+	std::vector<MediaVolume> allVolumes;  // Including those that are out of range. Uniform density only.
 	bool reportedLimit = false;
 
 	TextureHandle noise;  // 3D, single channel.
@@ -132,6 +134,7 @@ public:
 	std::optional<MediaResources> Import(RenderGraph& graph, std::optional<RenderResource> noiseTag);
 
 	// Every volume in the scene, without the limits on range and count.
+	// #TODO: Volumes with a density texture are left out, since the path tracer would render them as solid boxes.
 	const std::vector<MediaVolume>& GetAllVolumes() const { return allVolumes; }
 
 	// Renders the shadows that media casts from the sun, and adds them to the resources. Does nothing if the sun is below the horizon.

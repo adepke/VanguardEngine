@@ -129,6 +129,7 @@ private:
 	{
 		std::string name;
 		std::filesystem::path path;
+		bool volume;  // Otherwise it's a mesh.
 	};
 
 	bool refreshModels = true;
@@ -171,7 +172,7 @@ private:
 	// Model browser.
 	void ScanModels();
 	void DrawModelTile(const ModelEntry& model);
-	entt::entity CreateModelEntity(entt::registry& registry, const std::filesystem::path& modelPath);
+	entt::entity CreateAssetEntity(entt::registry& registry, const std::filesystem::path& assetPath);
 
 	// Scene handling
 	void FlushPendingSave(RenderDevice& device, entt::registry& registry);
@@ -180,7 +181,7 @@ private:
 
 	entt::entity DuplicateEntity(entt::registry& registry, entt::entity source);
 	entt::entity CreateEntity(entt::registry& registry);
-	TransformComponent ComputeSpawnTransform() const;
+	TransformComponent ComputeSpawnTransform(float distance = 10.f) const;
 	void BeginEntityRename(const entt::registry& registry, entt::entity entity);
 	void DrawAddComponentModal(entt::registry& registry);
 

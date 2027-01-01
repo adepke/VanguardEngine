@@ -170,3 +170,23 @@ bool ComponentProperties::RenderParticipatingMediaComponent(ParticipatingMediaCo
 
 	return changed;
 }
+
+bool ComponentProperties::RenderSparseVolumeComponent(SparseVolumeComponent& component, entt::registry& registry, entt::entity entity)
+{
+	if (!component.volume)
+	{
+		ImGui::Text("Failed to load, see the log.");
+		return false;
+	}
+
+	const auto& volume = *component.volume;
+	const auto voxels = static_cast<size_t>(volume.size.x) * volume.size.y * volume.size.z;
+	const auto megabytes = voxels * sizeof(uint16_t) * 8.f / 7.f / (1024.f * 1024.f);  // All mips together are 1/7 of the texture.
+
+	ImGui::Text("Voxels: %u x %u x %u", volume.size.x, volume.size.y, volume.size.z);
+	ImGui::Text("Voxel size: %.3f x %.3f x %.3f", volume.voxelSize.x, volume.voxelSize.y, volume.voxelSize.z);
+	ImGui::Text("Highest density: %.3f", volume.highestDensity);
+	ImGui::Text("Memory: %.1f MB", megabytes);
+
+	return false;
+}

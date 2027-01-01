@@ -5,6 +5,7 @@
 #include <Asset/AssetManager.h>
 #include <Asset/GltfAccessor.h>
 #include <Asset/MeshGeometryUtils.h>
+#include <Asset/VdbLoader.h>
 #include <Rendering/Device.h>
 #include <Rendering/RenderComponents.h>
 #include <Rendering/PrimitiveAssembly.h>
@@ -17,6 +18,9 @@
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <tiny_gltf.h>
 
+#include <cctype>
+#include <chrono>
+#include <fstream>
 #include <vector>
 #include <list>
 #include <utility>
@@ -536,5 +540,50 @@ namespace AssetLoader
 			path.filename().generic_wstring(), primitives.size(), instances.size(), materials.size());
 
 		return factory.CreateMeshComponent(assemblies, instances);
+	}
+
+	bool IsVolume(const std::filesystem::path& path)
+	{
+		auto extension = path.extension().string();
+		std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return std::tolower(c); });
+
+		return extension == ".vdb";
+	}
+
+	std::optional<SparseVolume> LoadVolume(RenderDevice& device, const std::filesystem::path& path)
+	{
+		VGScopedCPUStat("Load Volume");
+
+		const auto start = std::chrono::steady_clock::now();
+		const auto name = path.filename().generic_wstring();
+
+		std::ifstream stream{ path, std::ios::binary | std::ios::ate };
+		if (!stream)
+		{
+			VGLogError(logAsset, "Failed to open asset '{}'.", name);
+			return std::nullopt;
+		}
+
+		std::vector<uint8_t> file(static_cast<size_t>(stream.tellg()));
+		stream.seekg(0);
+		stream.read(reinterpret_cast<char*>(file.data()), file.size());
+		if (!stream)
+		{
+			VGLogError(logAsset, "Failed to read asset '{}'.", name);
+			return std::nullopt;
+		}
+
+		const auto grid = LoadVdbGrid(file);
+		const auto volume = grid ? CreateSparseVolume(device, *grid, name) : std::nullopt;
+		if (!volume)
+		{
+			VGLogError(logAsset, "Failed to load asset '{}'.", name);
+			return std::nullopt;
+		}
+
+		const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+		VGLog(logAsset, "Loaded asset '{}' with {}x{}x{} voxels in {} ms.", name, volume->size.x, volume->size.y, volume->size.z, elapsed);
+
+		return volume;
 	}
 }

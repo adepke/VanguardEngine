@@ -5,12 +5,14 @@
 #include <Rendering/Base.h>
 #include <Rendering/ResourceHandle.h>
 #include <Rendering/ShaderStructs.h>
+#include <Rendering/SparseVolume.h>
 
 // #TODO: Huge header leakage for serialization, json_fwd doesn't help here either.
 #include <json.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <vector>
 
 struct PrimitiveOffset
@@ -139,4 +141,11 @@ struct ParticipatingMediaComponent
 	float noiseStrength = 0.f;  // 0 is uniform, with 1 the noise can remove all of the density.
 	float noiseSize = 10.f;  // Meters until the noise repeats.
 	XMFLOAT3 noiseVelocity = { 0.f, 0.f, 0.f };  // Meters per second, in the space of the box.
+};
+
+// Replaces the uniform density of the ParticipatingMediaComponent.
+// Do not serialize this component, it is rebuilt at runtime from an AssetComponent.
+struct SparseVolumeComponent
+{
+	std::optional<SparseVolume> volume;  // Empty if it failed to load, in which case the media isn't rendered.
 };

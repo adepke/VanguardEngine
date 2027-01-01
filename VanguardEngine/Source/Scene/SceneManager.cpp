@@ -233,7 +233,7 @@ namespace Scene
 			ALL_COMPONENTS(archive, COMPONENT_GETTER);
 
 		// Rebuild GPU-side asset data.
-		AssetManager::Get().ResolveMeshes(registry);
+		AssetManager::Get().ResolveAssets(registry);
 
 		Renderer::Get().autoExposure.Reset();
 

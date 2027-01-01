@@ -10,6 +10,7 @@
 #include <Threading/ParallelFor.h>
 #include <Utility/StringTools.h>
 
+#include <algorithm>
 #include <chrono>
 #include <vector>
 
@@ -26,6 +27,57 @@ int GetTextureImage(const tinygltf::Model& model, int textureIndex)
 	return source < (int)model.images.size() ? source : -1;
 }
 
+// Used as the key for assets that are already loaded.
+std::wstring GetAssetKey(const std::filesystem::path& path)
+{
+	// Find the canonical representation of the path.
+	std::error_code ec;
+	const auto canonical = std::filesystem::weakly_canonical(path, ec);
+	return (ec ? path : canonical).generic_wstring();
+}
+
+// Files only contain the density, so this has to guess what the media is made of.
+ParticipatingMediaComponent GetDefaultMedia(const SparseVolume& volume)
+{
+	// Optical depth along the longest side, if all of it had the average density. Sizes and densities vary a lot between files, so
+	// using the same extinction for all of them would make some invisible and others solid. The same goes for the highest density,
+	// which can be a lot higher than everything else.
+	constexpr float opticalDepth = 10.f;
+	constexpr float albedo = 0.9f;
+
+	const auto size = volume.GetDefaultSize();
+	const float extinction = opticalDepth / (std::max({ size.x, size.y, size.z }) * volume.averageDensity);
+
+	return ParticipatingMediaComponent{
+		.scattering = { extinction * albedo, extinction * albedo, extinction * albedo },
+		.extinction = extinction
+	};
+}
+
+void AssetManager::FreeUnusedVolumes(const entt::registry& registry)
+{
+	if (loadedVolumes.empty())
+	{
+		return;
+	}
+
+	auto& resourceManager = device->GetResourceManager();
+	std::erase_if(loadedVolumes, [&](const auto& loaded)
+	{
+		for (const auto& [entity, component] : registry.view<const SparseVolumeComponent>().each())
+		{
+			if (component.volume && component.volume->density.handle == loaded.second.density.handle)
+			{
+				return false;
+			}
+		}
+
+		// Frames in flight can still be reading it.
+		resourceManager.AddFrameResource(device->GetFrameIndex(), loaded.second.density);
+		return true;
+	});
+}
+
 void AssetManager::Initialize(RenderDevice* inDevice)
 {
 	device = inDevice;
@@ -35,10 +87,7 @@ void AssetManager::Initialize(RenderDevice* inDevice)
 
 std::optional<MeshComponent> AssetManager::LoadModel(const std::filesystem::path& path)
 {
-	// Find the canonical representation of the path.
-	std::error_code ec;
-	const auto canonical = std::filesystem::weakly_canonical(path, ec);
-	const auto key = (ec ? path : canonical).generic_wstring();
+	const auto key = GetAssetKey(path);
 
 	// Check cache for a pre-existing version, otherwise fall back to loading it from disk.
 	if (const auto it = loadedMeshes.find(key); it != loadedMeshes.end())
@@ -55,6 +104,23 @@ std::optional<MeshComponent> AssetManager::LoadModel(const std::filesystem::path
 	}
 
 	return component;
+}
+
+std::optional<SparseVolume> AssetManager::LoadVolume(const std::filesystem::path& path)
+{
+	const auto key = GetAssetKey(path);
+	if (const auto it = loadedVolumes.find(key); it != loadedVolumes.end())
+	{
+		return it->second;
+	}
+
+	const auto volume = AssetLoader::LoadVolume(*device, path);
+	if (volume)
+	{
+		loadedVolumes.emplace(key, *volume);
+	}
+
+	return volume;
 }
 
 void AssetManager::LoadTextures()
@@ -125,7 +191,7 @@ void AssetManager::LoadTextures()
 	}
 }
 
-void AssetManager::ResolveMesh(entt::registry& registry, entt::entity entity)
+void AssetManager::ResolveAsset(entt::registry& registry, entt::entity entity)
 {
 	const auto& asset = registry.get<AssetComponent>(entity);
 
@@ -139,11 +205,32 @@ void AssetManager::ResolveMesh(entt::registry& registry, entt::entity entity)
 			VGLogWarning(logAsset, "Asset path '{}' not found for entity, skipping resolution.",
 				asset.relativePath.generic_wstring());
 			registry.emplace<AssetFailedComponent>(entity);
+			if (AssetLoader::IsVolume(asset.relativePath))
+			{
+				registry.emplace_or_replace<SparseVolumeComponent>(entity);  // Otherwise the media turns into a solid box.
+			}
 			return;
 		}
 	}
 
-	if (const auto mesh = LoadModel(path))
+	if (AssetLoader::IsVolume(path))
+	{
+		const auto volume = LoadVolume(path);
+		registry.emplace_or_replace<SparseVolumeComponent>(entity, volume);
+
+		if (volume)
+		{
+			// Never replaces the settings from a scene.
+			registry.get_or_emplace<ParticipatingMediaComponent>(entity, GetDefaultMedia(*volume));
+		}
+
+		else
+		{
+			registry.emplace<AssetFailedComponent>(entity);
+		}
+	}
+
+	else if (const auto mesh = LoadModel(path))
 	{
 		registry.emplace<MeshComponent>(entity, *mesh);
 	}
@@ -154,14 +241,13 @@ void AssetManager::ResolveMesh(entt::registry& registry, entt::entity entity)
 	}
 }
 
-void AssetManager::ResolveMeshes(entt::registry& registry)
+void AssetManager::ResolveAssets(entt::registry& registry)
 {
-	// Get all entities with an AssetComponent that haven't been loaded yet. #TODO: This won't work in the
-	// future when there's non-mesh assets.
-	const auto view = registry.view<AssetComponent>(entt::exclude<MeshComponent, AssetFailedComponent>);
+	// Get all entities with an AssetComponent that haven't been loaded yet.
+	const auto view = registry.view<AssetComponent>(entt::exclude<MeshComponent, SparseVolumeComponent, AssetFailedComponent>);
 	for (const auto entity : view)
 	{
-		ResolveMesh(registry, entity);
+		ResolveAsset(registry, entity);
 	}
 }
 
@@ -177,8 +263,10 @@ size_t AssetManager::EnqueueMaterialLoad(const tinygltf::Material& material)
 	return index;
 }
 
-void AssetManager::Update()
+void AssetManager::Update(const entt::registry& registry)
 {
+	FreeUnusedVolumes(registry);
+
 	tinygltf::Model* model = nullptr;
 	MaterialQueue* queue = nullptr;
 	ModelTextures* textures = nullptr;

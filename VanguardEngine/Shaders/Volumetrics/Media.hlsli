@@ -16,6 +16,9 @@ static const float mediaFadeDistance = 50.f;
 
 static const float mediaNoiseTextureSize = 128.f;
 
+// The value of the highest density in a density texture. Must match SparseVolume.h.
+static const float mediaDensityScale = 32768.f;
+
 // Must match ParticipatingMedia.cpp.
 struct MediaVolume
 {
@@ -36,6 +39,8 @@ struct MediaVolume
 	float padding2;
 	float3 noiseOffset;  // In repetitions.
 	float padding3;
+	float3 voxelsPerMeter;  // Along the axes of the box.
+	uint densityTexture;  // 0 if the density is uniform.
 };
 
 // The space of the box. Not scaled, so the units are still meters.
@@ -60,6 +65,24 @@ float GetMediaFade(float cameraDistance)
 	return saturate((mediaRange - cameraDistance) / mediaFadeDistance);
 }
 
+// Returns the average density in a small region of the density texture, from 0 to 1. Always 1 without a texture. The region has to be
+// inside of the box, and is blurred to the same size along all axes.
+float SampleMediaDensityTexture(MediaVolume volume, float3 localPosition, float3 footprint)
+{
+	if (volume.densityTexture == 0)
+		return 1.f;
+
+	Texture3D<float> densityTexture = ResourceDescriptorHeap[NonUniformResourceIndex(volume.densityTexture)];
+	const float3 footprintVoxels = footprint * volume.voxelsPerMeter;
+	const float footprintSize = max(footprintVoxels.x, max(footprintVoxels.y, footprintVoxels.z));
+
+	// Blending between texels reaches further than the size of a texel. This has the same variance as an average of the region.
+	const float mip = log2(max(footprintSize / sqrt(3.f), 1.f));
+	const float3 uv = localPosition / (2.f * volume.halfSize) + 0.5f;
+
+	return densityTexture.SampleLevel(bilinearClamp, uv, mip) / mediaDensityScale;
+}
+
 // Returns the average density multiplier, from 0 to 1, of the media in a small region around a point. Averaging avoids aliasing,
 // which would flicker when the camera or the media moves.
 float SampleMediaDensity(MediaVolume volume, Texture3D<float> noiseTexture, float3 localPosition, float3 footprint)
@@ -69,7 +92,11 @@ float SampleMediaDensity(MediaVolume volume, Texture3D<float> noiseTexture, floa
 	const float3 low = max(localPosition - 0.5f * footprint, -volume.halfSize);
 	const float3 high = min(localPosition + 0.5f * footprint, volume.halfSize);
 	const float3 coverage = saturate((high - low) / footprint);
-	const float density = coverage.x * coverage.y * coverage.z;
+	float density = coverage.x * coverage.y * coverage.z;
+
+	// Only the part of the region that's inside of the box.
+	if (density > 0.f)
+		density *= SampleMediaDensityTexture(volume, 0.5f * (low + high), high - low);
 
 	if (density <= 0.f || volume.noiseStrength <= 0.f)
 		return density;
@@ -132,6 +159,7 @@ bool NextMediaVolume(inout uint4 mask, out uint index)
 float GetMediaTransmittance(StructuredBuffer<MediaVolume> volumes, Texture3D<float> noiseTexture, Light light, float3 position, float3 cameraPosition)
 {
 	static const uint noiseSampleCount = 4;
+	static const uint densitySampleCount = 8;  // Has a lot more detail than the noise.
 
 	const float centerDistance = length(light.position - position);
 	const float3 direction = (light.position - position) / max(centerDistance, 1e-4f);
@@ -156,20 +184,29 @@ float GetMediaTransmittance(StructuredBuffer<MediaVolume> volumes, Texture3D<flo
 		if (end <= start)
 			continue;
 
-		// Without noise the density is uniform, so this is exact.
+		// Without noise or a texture the density is uniform, so this is exact.
 		float density = 1.f;
-		if (volume.noiseStrength > 0.f)
+		if (volume.noiseStrength > 0.f || volume.densityTexture != 0)
 		{
-			const float sampleLength = (end - start) / noiseSampleCount;
+			const uint sampleCount = volume.densityTexture != 0 ? densitySampleCount : noiseSampleCount;
+			const float sampleLength = (end - start) / sampleCount;
 			const float mip = log2(max(sampleLength * volume.noiseScale * mediaNoiseTextureSize, 1.f));
-			const float3 coord = PositionToMediaSpace(volume, position) * volume.noiseScale + volume.noiseOffset;
-			const float3 coordDirection = DirectionToMediaSpace(volume, direction) * volume.noiseScale;
+			const float3 localPosition = PositionToMediaSpace(volume, position);
+			const float3 localDirection = DirectionToMediaSpace(volume, direction);
+			const float3 footprint = abs(localDirection) * sampleLength;
 
-			float noise = 0.f;
-			for (uint i = 0; i < noiseSampleCount; ++i)
-				noise += noiseTexture.SampleLevel(bilinearWrap, coord + coordDirection * (start + (i + 0.5f) * sampleLength), mip);
+			density = 0.f;
+			for (uint i = 0; i < sampleCount; ++i)
+			{
+				const float3 samplePosition = localPosition + localDirection * (start + (i + 0.5f) * sampleLength);
+				float densitySample = SampleMediaDensityTexture(volume, samplePosition, footprint);
+				if (volume.noiseStrength > 0.f)
+					densitySample *= 1.f - volume.noiseStrength * noiseTexture.SampleLevel(bilinearWrap, samplePosition * volume.noiseScale + volume.noiseOffset, mip);
 
-			density -= volume.noiseStrength * noise / noiseSampleCount;
+				density += densitySample;
+			}
+
+			density /= sampleCount;
 		}
 
 		const float fade = GetMediaFade(length(position + direction * (0.5f * (start + end)) - cameraPosition));
