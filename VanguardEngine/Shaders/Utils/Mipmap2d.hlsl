@@ -2,19 +2,19 @@
 
 #include "RootSignature.hlsli"
 #include "Color.hlsli"
+#include "Utils/Mipmap.hlsli"
 
 struct BindData
 {
+	uint2 inputSize;  // Size of the input mip.
 	uint mipBase;
 	uint mipCount;
-	float2 texelSize;
 	// Boundary
 	uint4 outputTextureIndices;
 	// Boundary
 	uint inputTextureIndex;
 	uint sRGB;
-	uint resourceType;  // 0=2d, 1=2d array.
-	uint layer;
+	uint isArray;  // Every layer is a slice of the dispatch.
 };
 
 ConstantBuffer<BindData> bindData : register(b0);
@@ -38,32 +38,75 @@ float4 LoadGroupColor(uint index)
 	return float4(groupRed[index], groupGreen[index], groupBlue[index], groupAlpha[index]);
 }
 
-float4 SRGBAdjustedColor(float4 sample)
+float4 LoadInput(uint3 texel)
+{
+	if (bindData.isArray)
+	{
+		Texture2DArray<float4> inputTexture = ResourceDescriptorHeap[bindData.inputTextureIndex];
+		return inputTexture.Load(uint4(texel, bindData.mipBase));
+	}
+
+	Texture2D<float4> inputTexture = ResourceDescriptorHeap[bindData.inputTextureIndex];
+	return inputTexture.Load(uint3(texel.xy, bindData.mipBase));
+}
+
+float4 SampleInput(float2 uv, uint layer)
+{
+	if (bindData.isArray)
+	{
+		Texture2DArray<float4> inputTexture = ResourceDescriptorHeap[bindData.inputTextureIndex];
+		return inputTexture.SampleLevel(linearMipPointClamp, float3(uv, layer), bindData.mipBase);
+	}
+
+	Texture2D<float4> inputTexture = ResourceDescriptorHeap[bindData.inputTextureIndex];
+	return inputTexture.SampleLevel(linearMipPointClamp, uv, bindData.mipBase);
+}
+
+float4 DownsampleInput(uint3 dispatchId)
+{
+	const uint2 size = bindData.inputSize;
+	const uint2 texel = GetMipTexel(dispatchId.xy, max(size / 2, 1));
+
+	if (!IsMipAxisOdd(size.x) && !IsMipAxisOdd(size.y))
+	{
+		// Sampling in the middle of 4 texels averages all of them.
+		return SampleInput((texel * 2 + 1) / float2(size), dispatchId.z);
+	}
+
+	// Filtering only has 8 bits of precision, which isn't enough for these weights.
+	const MipKernel kernelX = GetMipKernel(texel.x, size.x);
+	const MipKernel kernelY = GetMipKernel(texel.y, size.y);
+
+	float4 color = 0.f;
+	for (uint y = 0; y < kernelY.taps; ++y)
+	{
+		for (uint x = 0; x < kernelX.taps; ++x)
+		{
+			color += kernelX.weights[x] * kernelY.weights[y] * LoadInput(uint3(texel * 2 + uint2(x, y), dispatchId.z));
+		}
+	}
+
+	return color;
+}
+
+void WriteMip(float4 color, uint3 texel, uint outputIndex)
 {
 	if (bindData.sRGB)
 	{
-		sample.rgb = LinearToSRGB(sample.rgb);
+		color.rgb = LinearToSRGB(color.rgb);
 	}
-	
-	return sample;
-}
 
-void WriteMip(float4 source, uint2 xy, uint outputIndex)
-{
-	switch (bindData.resourceType)
+	// Writes outside of the mip are discarded.
+	if (bindData.isArray)
 	{
-		case 0:
-		{
-			RWTexture2D<float4> mip = ResourceDescriptorHeap[bindData.outputTextureIndices[outputIndex]];
-			mip[xy] = SRGBAdjustedColor(source);
-			break;
-		}
-		case 1:
-		{
-			RWTexture2DArray<float4> mip = ResourceDescriptorHeap[bindData.outputTextureIndices[outputIndex]];
-			mip[uint3(xy, bindData.layer)] = SRGBAdjustedColor(source);
-			break;
-		}
+		RWTexture2DArray<float4> mip = ResourceDescriptorHeap[bindData.outputTextureIndices[outputIndex]];
+		mip[texel] = color;
+	}
+
+	else
+	{
+		RWTexture2D<float4> mip = ResourceDescriptorHeap[bindData.outputTextureIndices[outputIndex]];
+		mip[texel.xy] = color;
 	}
 }
 
@@ -77,43 +120,10 @@ struct Input
 [numthreads(8, 8, 1)]
 void Main(Input input)
 {
-	float2 offset = bindData.texelSize * 0.5;
-	
-	float4 sourceSample;
-	
-	switch (bindData.resourceType)
-	{
-		case 0:
-		{
-			Texture2D<float4> inputTexture = ResourceDescriptorHeap[bindData.inputTextureIndex];
-			
-			float2 uv = bindData.texelSize * (input.dispatchId.xy + float2(0.25, 0.25));
-			
-			// Perform 4 samples to prevent undersampling non power of two textures.
-			sourceSample = inputTexture.SampleLevel(bilinearClamp, uv, bindData.mipBase);
-			sourceSample += inputTexture.SampleLevel(bilinearClamp, uv + float2(offset.x, 0.0), bindData.mipBase);
-			sourceSample += inputTexture.SampleLevel(bilinearClamp, uv + float2(0.0, offset.y), bindData.mipBase);
-			sourceSample += inputTexture.SampleLevel(bilinearClamp, uv + float2(offset.x, offset.y), bindData.mipBase);
-			break;
-		}
-		case 1:
-		{
-			Texture2DArray<float4> inputTexture = ResourceDescriptorHeap[bindData.inputTextureIndex];
-			
-			float3 uv = float3(bindData.texelSize * (input.dispatchId.xy + float2(0.25, 0.25)), bindData.layer);
+	// Only the first mip has to handle odd sizes, the mipmapper starts a new dispatch when one comes up.
+	float4 sourceSample = DownsampleInput(input.dispatchId);
 
-			// Perform 4 samples to prevent undersampling non power of two textures.
-			sourceSample = inputTexture.SampleLevel(bilinearClamp, uv, bindData.mipBase);
-			sourceSample += inputTexture.SampleLevel(bilinearClamp, uv + float3(offset.x, 0.0, 0.0), bindData.mipBase);
-			sourceSample += inputTexture.SampleLevel(bilinearClamp, uv + float3(0.0, offset.y, 0.0), bindData.mipBase);
-			sourceSample += inputTexture.SampleLevel(bilinearClamp, uv + float3(offset.x, offset.y, 0.0), bindData.mipBase);
-			break;
-		}
-	}
-	
-	sourceSample *= 0.25;
-	
-	WriteMip(sourceSample, input.dispatchId.xy, 0);
+	WriteMip(sourceSample, input.dispatchId, 0);
 	
 	if (bindData.mipCount == 1)
 	{
@@ -133,7 +143,7 @@ void Main(Input input)
 		
 		sourceSample *= 0.25;
 
-		WriteMip(sourceSample, input.dispatchId.xy / 2, 1);
+		WriteMip(sourceSample, uint3(input.dispatchId.xy / 2, input.dispatchId.z), 1);
 
 		StoreGroupColor(input.groupIndex, sourceSample);
 	}
@@ -154,7 +164,7 @@ void Main(Input input)
 		
 		sourceSample *= 0.25;
 
-		WriteMip(sourceSample, input.dispatchId.xy / 4, 2);
+		WriteMip(sourceSample, uint3(input.dispatchId.xy / 4, input.dispatchId.z), 2);
 		
 		StoreGroupColor(input.groupIndex, sourceSample);
 	}
@@ -175,6 +185,6 @@ void Main(Input input)
 		
 		sourceSample *= 0.25;
 		
-		WriteMip(sourceSample, input.dispatchId.xy / 8, 3);
+		WriteMip(sourceSample, uint3(input.dispatchId.xy / 8, input.dispatchId.z), 3);
 	}
 }
