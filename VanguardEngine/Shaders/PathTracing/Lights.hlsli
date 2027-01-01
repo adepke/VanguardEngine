@@ -4,6 +4,7 @@
 #define __PATHTRACING_LIGHTS_HLSLI__
 
 #include "Constants.hlsli"
+#include "Color.hlsli"
 #include "Math.hlsli"
 #include "PathTracing/Resources.hlsli"
 
@@ -26,7 +27,7 @@ PathTracerLight LoadPointLight(uint index)
 
 PathTracerLight LoadDirectionalLight(uint index)
 {
-	return LoadPointLight(bindData.pointLightCount + index);
+	return LoadPointLight(pointLightCount + index);
 }
 
 // 1 - cos(sunAngularRadius), computing it directly is imprecise.
@@ -59,6 +60,24 @@ bool HitsSun(float3 direction, float3 sunDirection)
 	// The cosine isn't precise enough for such a small angle.
 	const float3 offset = direction - sunDirection;
 	return dot(offset, offset) < 4.f * sunSinHalfRadius * sunSinHalfRadius;
+}
+
+// Probability that light should be sampled at all. Finding out how much light arrives is expensive, so lights that are too far away
+// to matter are mostly skipped. Whatever is found has to be divided by the probability, which makes this correct on average.
+// The expected luminance never depends on the current sample, otherwise that wouldn't be true.
+//
+// The contribution is an estimate of what the light adds to the pixel, preferably too high. If it's too low, this only adds noise.
+float GetLightSamplingProbability(float3 contribution)
+{
+	// Anything brighter than this, relative to the pixel, is always sampled. Also limits how much a light that's rarely sampled adds at
+	// once, which has to stay below the noise of a single sample.
+	static const float threshold = 0.2f;
+	// The image could've been completely different before the first sample.
+	const float minimum = bindData.sampleIndex > 0 ? 1.f / 1024.f : 1.f / 16.f;
+
+	const float luminance = LinearToLuminance(contribution);
+	const float limit = threshold * expectedLuminance;
+	return luminance < limit ? max(luminance / limit, minimum) : 1.f;
 }
 
 #endif  // __PATHTRACING_LIGHTS_HLSLI__

@@ -15,6 +15,8 @@
 #include <Rendering/Object.h>
 #include <Core/CoreComponents.h>
 #include <Core/ConsoleVariable.h>
+#include <Core/CommandLine.h>
+#include <Core/Globals.h>
 
 #include <algorithm>
 #include <span>
@@ -140,6 +142,7 @@ void PathTracer::Release()
 	accumulationWidth = 0;
 	accumulationHeight = 0;
 	sampleCount = 0;
+	accumulationHasImage = false;
 }
 
 void PathTracer::Invalidate()
@@ -234,6 +237,13 @@ RenderResource PathTracer::Render(RenderGraph& graph, const entt::registry& regi
 	auto traceLayout = RenderPipelineLayout{}
 		.ComputeShader({ "PathTracing/PathTrace", "Main" })
 		.ForceOptimization();  // Too slow to be usable otherwise.
+	// Leaves out everything that the scene doesn't have.
+	if (pointLightCount > 0)
+		traceLayout.Macro({ "POINT_LIGHTS" });
+	if (mediaVolumeCount > 0)
+		traceLayout.Macro({ "MEDIA_VOLUMES" });
+	if (inputs.weather.coverage > 0.f)
+		traceLayout.Macro({ "CLOUDS" });
 	if (*CvarGet("pathTracerCloudExactPhase", int) != 0)
 		traceLayout.Macro({ "CLOUD_EXACT_PHASE" });
 	if (*CvarGet("pathTracerJitter", int) != 0)
@@ -421,6 +431,7 @@ RenderResource PathTracer::Render(RenderGraph& graph, const entt::registry& regi
 				// Boundary
 				float cloudCoverage;
 				uint32_t cloudCirrusTexture;
+				uint32_t hasPreviousImage;
 			} bindData{};
 
 			bindData.accumulationTexture = resources.Get(accumulationTag);
@@ -454,6 +465,8 @@ RenderResource PathTracer::Render(RenderGraph& graph, const entt::registry& regi
 			bindData.cloudDensityMultiplier = cloudDensityMultiplier;
 			bindData.cloudCoverage = cloudCoverage;
 			bindData.cloudCirrusTexture = resources.Get(cloudTags.cloudsCirrus);
+			// Only affects noise, but captures have to be reproducible.
+			bindData.hasPreviousImage = accumulationHasImage && !GCommandLineOptions.headless;
 
 			// Split up the work, so that Windows doesn't kill the application if a single dispatch would take too long.
 			constexpr uint32_t tileSize = 512;
@@ -482,6 +495,7 @@ RenderResource PathTracer::Render(RenderGraph& graph, const entt::registry& regi
 			if (list.HasValidPipeline())
 			{
 				sampleCount += samples;
+				accumulationHasImage = true;
 			}
 		});
 	}

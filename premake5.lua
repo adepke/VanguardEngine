@@ -23,6 +23,7 @@ function IncludeThirdParty()
 	includedirs "VanguardEngine/ThirdParty/meshoptimizer/src"
 	includedirs "VanguardEngine/ThirdParty/sqlite"
 	includedirs "VanguardEngine/ThirdParty/etcpak"
+	includedirs "VanguardEngine/ThirdParty/lz4"
 end
 
 function LinkThirdParty()
@@ -44,6 +45,7 @@ function LinkThirdParty()
 	links "meshoptimizer"
 	links "sqlite"
 	links "etcpak"
+	links "lz4"
 end
 
 function RunThirdParty()
@@ -56,6 +58,7 @@ function RunThirdParty()
 	include "VanguardEngine/ThirdParty/meshoptimizer"
 	include "VanguardEngine/ThirdParty/sqlite"
 	include "VanguardEngine/ThirdParty/etcpak"
+	include "VanguardEngine/ThirdParty/lz4"
 end
 
 workspace "Vanguard"

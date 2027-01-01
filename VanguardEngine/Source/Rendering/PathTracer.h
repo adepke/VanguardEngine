@@ -48,6 +48,7 @@ private:
 	uint32_t accumulationWidth = 0;
 	uint32_t accumulationHeight = 0;
 	uint32_t sampleCount = 0;
+	bool accumulationHasImage = false;  // Stays true after starting over, the old samples are only replaced by new ones.
 
 	// Everything that has an effect on the image. Samples are thrown away when this changes.
 	std::vector<std::byte> sceneState;

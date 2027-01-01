@@ -51,8 +51,7 @@ VolumeRay CreateVolumeRay(AtmosphereData atmosphere, float3 origin, float3 direc
 	ray.clouds = 0.f;
 	ray.cirrus = 0.f;
 
-	// Without coverage the density is zero everywhere, so don't waste time on stepping through empty layers.
-	if (bindData.cloudCoverage > 0.f)
+	if (hasClouds)
 	{
 		ray.clouds = IntersectAltitudes(ray.air, cloudLayerBottom, cloudLayerTop, end);
 		ray.cirrus = IntersectAltitudes(ray.air, cirrusBottom, cirrusTop, end);
@@ -169,7 +168,7 @@ bool NextVolumeSegment(AtmosphereData atmosphere, VolumeRay ray, bool exactPhase
 	segment.inAir = iterator.inAir;
 
 	// Split at the sides of all boxes.
-	for (uint i = 0; i < bindData.mediaVolumeCount; ++i)
+	for (uint i = 0; i < mediaVolumeCount; ++i)
 	{
 		const MediaVolume volume = LoadMediaVolume(i);
 		const float2 range = IntersectMediaVolume(volume, ray);
@@ -182,18 +181,21 @@ bool NextVolumeSegment(AtmosphereData atmosphere, VolumeRay ray, bool exactPhase
 			segment.majorant += 1.f / (range.y - range.x);
 	}
 
-	const bool inFirstCirrus = ClipVolumeSegment(segment, ray.cirrus.xy);
-	const bool inSecondCirrus = ClipVolumeSegment(segment, ray.cirrus.zw);
-	if (inFirstCirrus || inSecondCirrus)
-		segment.majorant += cirrusMajorant;
-
-	const bool inFirstClouds = ClipVolumeSegment(segment, ray.clouds.xy);
-	const bool inSecondClouds = ClipVolumeSegment(segment, ray.clouds.zw);
-	if (inFirstClouds || inSecondClouds)
+	if (hasClouds)
 	{
-		const CloudCell cell = GetCloudCell(ray.air, ray.origin, ray.direction, segment.start, exactPhase);
-		segment.end = min(segment.end, cell.end);
-		segment.majorant += cell.majorant;
+		const bool inFirstCirrus = ClipVolumeSegment(segment, ray.cirrus.xy);
+		const bool inSecondCirrus = ClipVolumeSegment(segment, ray.cirrus.zw);
+		if (inFirstCirrus || inSecondCirrus)
+			segment.majorant += cirrusMajorant;
+
+		const bool inFirstClouds = ClipVolumeSegment(segment, ray.clouds.xy);
+		const bool inSecondClouds = ClipVolumeSegment(segment, ray.clouds.zw);
+		if (inFirstClouds || inSecondClouds)
+		{
+			const CloudCell cell = GetCloudCell(ray.air, ray.origin, ray.direction, segment.start, exactPhase);
+			segment.end = min(segment.end, cell.end);
+			segment.majorant += cell.majorant;
+		}
 	}
 
 	if (segment.inAir)
@@ -232,7 +234,7 @@ VolumeMedia SampleVolumeMedia(AtmosphereData atmosphere, VolumeRay ray, float di
 	// independent of the color channel. The rest is made up for by scaling the scattering.
 	float totalWeight = 0.f;
 	float pickedWeight = 0.f;
-	for (uint i = 0; i < bindData.mediaVolumeCount; ++i)
+	for (uint i = 0; i < mediaVolumeCount; ++i)
 	{
 		const MediaVolume volume = LoadMediaVolume(i);
 		const float2 range = IntersectMediaVolume(volume, ray);
@@ -265,6 +267,9 @@ VolumeMedia SampleVolumeMedia(AtmosphereData atmosphere, VolumeRay ray, float di
 		media.localScattering *= totalWeight / pickedWeight;
 		media.scattering += media.localScattering;
 	}
+
+	if (!hasClouds)
+		return media;
 
 	const float altitude = GetAirAltitude(ray.air, distance);
 	const float3 position = ray.origin * 0.001f + ray.direction * distance;
@@ -370,6 +375,14 @@ bool TraceVolume(AtmosphereData atmosphere, VolumeRay ray, bool exactPhase, inou
 // Ratio tracking, which is only correct on average. Follows both ways to handle narrow scattering at the same time.
 VolumeLight GetCloudTransmittance(VolumeRay ray, float end, bool exactPhase, inout PathSampler sampler)
 {
+	if (!hasClouds)
+	{
+		VolumeLight clear;
+		clear.narrow = 1.f;
+		clear.wide = 1.f;
+		return clear;
+	}
+
 	float2 transmittance = 1.f;  // Exact, and without the narrow scattering.
 	uint iterations = 0;
 
@@ -457,7 +470,7 @@ VolumeLight GetVolumeTransmittance(AtmosphereData atmosphere, VolumeRay ray, flo
 	if (ray.airStart < airEnd)
 		transmittance = GetAirTransmittance(atmosphere, ray.air, ray.airStart, airEnd);
 
-	for (uint i = 0; i < bindData.mediaVolumeCount; ++i)
+	for (uint i = 0; i < mediaVolumeCount; ++i)
 	{
 		const MediaVolume volume = LoadMediaVolume(i);
 		float2 range = IntersectMediaVolume(volume, ray);
@@ -574,19 +587,71 @@ float FollowMajorants(AtmosphereData atmosphere, VolumeRay ray, bool exactPhase,
 	return opticalDepth;
 }
 
+// Estimates how much light from a point light is scattered once along the ray, without shadows. See SampleVolumePointLights. This is
+// close to the highest value that's likely to be found by a sample, not the average.
+float3 EstimateVolumePointLight(AtmosphereData atmosphere, VolumeRay ray, bool exactPhase, PathTracerLight light, float2 range, float projection, float height, float angle)
+{
+	// Cosine of the smallest and largest angle that light can be scattered by along the ray.
+	const float2 offsets = projection - range;
+	const float2 cosines = offsets / sqrt(height * height + offsets * offsets);
+
+	const bool inClouds = ray.clouds.x < ray.clouds.y || ray.clouds.z < ray.clouds.w || ray.cirrus.x < ray.cirrus.y || ray.cirrus.z < ray.cirrus.w;
+	float density = inClouds ? GetCloudScale() : 0.f;  // Highest scattering coefficient, except for clear air.
+
+	// Enough for every phase function that isn't in the forward direction.
+	float phase = max(0.25f, MiePhase(cosines.x, mieAnisotropy));
+	if (inClouds)
+	{
+		phase = max(phase, HenyeyGreensteinPhase(cosines.x, cirrusAnisotropy));
+		phase = max(phase, DrainePhase(cosines.x, cloudLobes.anisotropyDraine, cloudLobes.alpha));
+		if (exactPhase)
+			phase = max(phase, HenyeyGreensteinPhase(cosines.x, cloudLobes.anisotropyHG));
+	}
+
+	for (uint i = 0; i < mediaVolumeCount; ++i)
+	{
+		const MediaVolume volume = LoadMediaVolume(i);
+		const float2 volumeRange = IntersectMediaVolume(volume, ray);
+		if (max(volumeRange.x, 0.f) >= min(volumeRange.y, ray.end))
+			continue;
+
+		density += max(volume.scattering.x, max(volume.scattering.y, volume.scattering.z));
+		phase = max(phase, HenyeyGreensteinPhase(volume.anisotropy >= 0.f ? cosines.x : cosines.y, volume.anisotropy));
+	}
+
+	// All of the light could be scattered at the point closest to the light, but not more than that.
+	const float closest = clamp(projection, range.x, range.y) - projection;
+	float falloff = 1.f / (height * height + closest * closest);
+	if (density > 0.f)
+	{
+		// Single samples can be a lot brighter than that, if they happen to be inside of a cloud. The geometric mean of both is
+		// roughly the root mean square of all samples, which is the best choice for skipping some of them.
+		falloff = max(falloff, sqrt(falloff * density * angle / height));
+	}
+	else
+	{
+		// Clear air is so thin that it only scatters a small part of it.
+		falloff = min(falloff, GetAirMajorant(atmosphere, 0.f, 0.f) * angle / height);
+	}
+
+	return light.irradiance * falloff * phase * 1e-6f;  // The irradiance is at 1 meter.
+}
+
 // Light from point lights that's scattered once along the ray, towards its origin.
 //
 // This has its own sample, separate from where the path is scattered. Otherwise paths that happen to scatter close to a light would
 // be extremely bright. Combines two ways to pick a distance with MIS: equiangular sampling, which cancels out the falloff of the
 // light, and following the density of the media. See: Importance sampling techniques for path tracing in participating media
 // (Kulla and Fajardo 2012).
-float3 SampleVolumePointLights(AtmosphereData atmosphere, VolumeRay ray, bool exactPhase, inout PathSampler sampler)
+//
+// Includes the weight of the path.
+float3 SampleVolumePointLights(AtmosphereData atmosphere, VolumeRay ray, bool exactPhase, float3 pathWeight, inout PathSampler sampler)
 {
 	const float2 random = SampleDecision(sampler);
 
 	// Skip the parts at the start and end that don't scatter anything.
 	float2 range = ray.airStart < ray.airEnd ? float2(ray.airStart, ray.airEnd) : float2(ray.end, 0.f);
-	for (uint i = 0; i < bindData.mediaVolumeCount; ++i)
+	for (uint i = 0; i < mediaVolumeCount; ++i)
 	{
 		float2 volumeRange = IntersectMediaVolume(LoadMediaVolume(i), ray);
 		volumeRange = float2(max(volumeRange.x, 0.f), min(volumeRange.y, ray.end));
@@ -605,7 +670,7 @@ float3 SampleVolumePointLights(AtmosphereData atmosphere, VolumeRay ray, bool ex
 		return 0.f;
 
 	// Pick a light by how much of it reaches the ray, the same way as for surfaces. This is the integral of the falloff.
-	const uint candidates = min(bindData.pointLightCount, 64);
+	const uint candidates = min(pointLightCount, 64);
 	float totalWeight = 0.f;
 	float pickedWeight = 0.f;
 	PathTracerLight light = (PathTracerLight)0;
@@ -615,8 +680,8 @@ float3 SampleVolumePointLights(AtmosphereData atmosphere, VolumeRay ray, bool ex
 
 	for (uint j = 0; j < candidates; ++j)
 	{
-		const uint first = j * bindData.pointLightCount / candidates;
-		const uint groupSize = (j + 1) * bindData.pointLightCount / candidates - first;
+		const uint first = j * pointLightCount / candidates;
+		const uint groupSize = (j + 1) * pointLightCount / candidates - first;
 		const PathTracerLight candidate = LoadPointLight(first + (groupSize > 1 ? uint(RandomFloat(sampler) * groupSize) : 0));
 
 		const float3 offset = (candidate.position - ray.origin) * 0.001f;
@@ -642,6 +707,12 @@ float3 SampleVolumePointLights(AtmosphereData atmosphere, VolumeRay ray, bool ex
 	}
 
 	if (pickedWeight <= 0.f)
+		return 0.f;
+
+	// Everything after this has to step through the clouds, which isn't worth it for most lights.
+	const float3 weight = pathWeight * totalWeight / pickedWeight;
+	const float probability = GetLightSamplingProbability(weight * EstimateVolumePointLight(atmosphere, ray, exactPhase, light, range, projection, height, angle));
+	if (RandomFloat(sampler) >= probability)
 		return 0.f;
 
 	// Following the density only makes sense if there's enough of it.
@@ -691,7 +762,7 @@ float3 SampleVolumePointLights(AtmosphereData atmosphere, VolumeRay ray, bool ex
 
 	return (exactPhase ? transmittance.narrow : transmittance.wide) * (phase.narrow * lightTransmittance.narrow + phase.wide * lightTransmittance.wide)
 		* light.irradiance / squaredDistance
-		* totalWeight / (pickedWeight * (densityPdf + equiangularPdf));
+		* weight / (probability * (densityPdf + equiangularPdf));
 }
 
 #endif  // __PATHTRACING_VOLUME_HLSLI__

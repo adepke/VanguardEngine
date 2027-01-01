@@ -118,12 +118,16 @@ float3 SampleSunLight(AtmosphereData atmosphere, ShadingPoint shading, inout Pat
 #endif
 }
 
-float3 SamplePointLights(AtmosphereData atmosphere, ShadingPoint shading, inout PathSampler sampler)
+// Includes the weight of the path.
+float3 SamplePointLights(AtmosphereData atmosphere, ShadingPoint shading, float3 pathWeight, inout PathSampler sampler)
 {
+	if (pointLightCount == 0)
+		return 0.f;
+
 	// Resampled importance sampling. Considers a limited number of lights, and picks one of them by how much light it would
 	// contribute without shadows. With few lights that's all of them. Otherwise the lights are split into equally large groups, and one
 	// from each is considered.
-	const uint candidates = min(bindData.pointLightCount, 64);
+	const uint candidates = min(pointLightCount, 64);
 
 	float totalWeight = 0.f;
 	float3 picked = 0.f;  // Without shadows.
@@ -133,8 +137,8 @@ float3 SamplePointLights(AtmosphereData atmosphere, ShadingPoint shading, inout 
 
 	for (uint i = 0; i < candidates; ++i)
 	{
-		const uint first = i * bindData.pointLightCount / candidates;
-		const uint groupSize = (i + 1) * bindData.pointLightCount / candidates - first;
+		const uint first = i * pointLightCount / candidates;
+		const uint groupSize = (i + 1) * pointLightCount / candidates - first;
 		const uint index = first + (groupSize > 1 ? uint(RandomFloat(sampler) * groupSize) : 0);
 
 		const PathTracerLight light = LoadPointLight(index);
@@ -163,6 +167,11 @@ float3 SamplePointLights(AtmosphereData atmosphere, ShadingPoint shading, inout 
 	if (pickedLuminance <= 0.f)
 		return 0.f;
 
+	picked *= pathWeight * totalWeight / pickedLuminance;
+	const float probability = GetLightSamplingProbability(picked);
+	if (RandomFloat(sampler) >= probability)
+		return 0.f;
+
 	const float3 origin = OffsetRayOrigin(shading.position, shading.geometricNormal, shading.offset);
 	const float3 offset = pickedPosition - origin;
 	const float distance = length(offset);
@@ -174,7 +183,7 @@ float3 SamplePointLights(AtmosphereData atmosphere, ShadingPoint shading, inout 
 
 	// Ignores the planet, since lights reach nowhere near far enough for its curvature to matter.
 	const VolumeRay ray = CreateVolumeRay(atmosphere, origin, direction, visibleDistance * 0.001f);
-	return picked * GetVolumeTransmittance(atmosphere, ray, ray.end, usesExactPhase, sampler).wide * totalWeight / pickedLuminance;
+	return picked * GetVolumeTransmittance(atmosphere, ray, ray.end, usesExactPhase, sampler).wide / probability;
 }
 
 float3 TracePath(float3 origin, float3 direction, float minimumDistance, inout PathSampler sampler)
@@ -252,8 +261,8 @@ float3 TracePath(float3 origin, float3 direction, float minimumDistance, inout P
 
 		const VolumeRay ray = CreateVolumeRay(atmosphere, origin, direction, rayEnd);
 
-		if (bounce < bindData.maxBounces && bindData.pointLightCount > 0)
-			radiance += GetPathWeight(color) * SampleVolumePointLights(atmosphere, ray, exactPhase, sampler);
+		if (bounce < bindData.maxBounces && pointLightCount > 0)
+			radiance += SampleVolumePointLights(atmosphere, ray, exactPhase, GetPathWeight(color), sampler);
 
 		float scatterDistance;
 		VolumeMedia media;
@@ -346,7 +355,7 @@ float3 TracePath(float3 origin, float3 direction, float minimumDistance, inout P
 
 			const float3 weight = GetPathWeight(color);
 			radiance += weight * SampleSunLight(atmosphere, shading, sampler);
-			radiance += weight * SamplePointLights(atmosphere, shading, sampler);
+			radiance += SamplePointLights(atmosphere, shading, weight, sampler);
 
 			const float lobeRandom = SampleDecision(sampler).x;
 			const float3 light = SampleBsdf(shading.bsdf, shading.view, lobeRandom, SampleDecision(sampler));
@@ -386,11 +395,37 @@ float3 TracePath(float3 origin, float3 direction, float minimumDistance, inout P
 	return radiance;
 }
 
+// Samples from before this dispatch, for all pixels of the group.
+groupshared float2 previousLuminance[64];
+
+// Guesses the brightness of a pixel from all samples so far. Few samples say very little about a single pixel, a lot of them are
+// completely black. The pixels around it make up for that until there are more.
+float GetExpectedLuminance(uint groupIndex)
+{
+	float2 neighbors = 0.f;
+	for (uint i = 0; i < 64; ++i)
+		neighbors += previousLuminance[i];
+
+	// Worth as much as this many samples of the pixel itself.
+	static const float neighborSamples = 4.f;
+	const float average = neighbors.x / max(neighbors.y, 1.f);
+	return (previousLuminance[groupIndex].x + average * neighborSamples) / (previousLuminance[groupIndex].y + neighborSamples);
+}
+
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
-void Main(uint3 dispatchId : SV_DispatchThreadID)
+void Main(uint3 dispatchId : SV_DispatchThreadID, uint groupIndex : SV_GroupIndex)
 {
 	const uint2 pixel = dispatchId.xy + bindData.tileOffset;
+
+	RWTexture2D<float4> accumulation = ResourceDescriptorHeap[bindData.accumulationTexture];
+	const float4 previous = all(pixel < bindData.resolution) ? accumulation[pixel] : 0.f;
+	// Until there's a sample, the previous image is a better guess than nothing. Most of the time the camera just moved a bit.
+	const bool hasPrevious = (bindData.sampleIndex > 0 || bindData.hasPreviousImage) && previous.w > 0.f;
+	previousLuminance[groupIndex] = hasPrevious ? float2(LinearToLuminance(previous.xyz), previous.w) : 0.f;
+	GroupMemoryBarrierWithGroupSync();
+	expectedLuminance = GetExpectedLuminance(groupIndex);
+
 	if (any(pixel >= bindData.resolution))
 		return;
 
@@ -409,8 +444,7 @@ void Main(uint3 dispatchId : SV_DispatchThreadID)
 	const float3 radiance = TracePath(camera.position.xyz, ComputeRayDirection(camera, uv), camera.nearPlane * length(ComputeViewSpaceRay(camera, uv)), sampler);
 
 	// The sum of all samples, along with how many there are. The count is negative if any of the samples were invalid.
-	RWTexture2D<float4> accumulation = ResourceDescriptorHeap[bindData.accumulationTexture];
-	float4 accumulated = bindData.sampleIndex > 0 ? accumulation[pixel] : 0.f;
+	float4 accumulated = bindData.sampleIndex > 0 ? previous : 0.f;
 
 	if (pathInvalid || !IsFinite(radiance))
 	{
